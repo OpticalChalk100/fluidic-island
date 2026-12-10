@@ -1,0 +1,1853 @@
+#include "app.hpp"
+#include "resource.h"
+#include <windowsx.h>
+#include <timeapi.h>
+#include <dwmapi.h>
+#include <cstdio>
+#include <fstream>
+#include <filesystem>
+
+static void AppLog(const char* msg, DWORD err = 0) {
+    std::ofstream f(WideToUtf8(GetDataDir() + L"\\startup.log"), std::ios::app);
+    f << "[app] " << msg << " err=" << err << "\n";
+}
+
+namespace {
+
+constexpr UINT WM_TRAYICON = WM_APP + 1;
+constexpr UINT WM_WALLPAPER_ACCENT = WM_APP + 2;
+constexpr UINT_PTR TIMER_ANIM = 1;
+constexpr UINT_PTR TIMER_IDLE = 2;
+constexpr UINT_PTR TIMER_FG = 3;
+constexpr int HOTKEY_TOGGLE = 1001;
+constexpr int HOTKEY_MIC_MUTE = 1002;
+constexpr int HOTKEY_DESKTOP_ICONS = 1004;
+
+constexpr UINT CMD_TRAY_OPEN = 2001;
+constexpr UINT CMD_TRAY_THEME = 2002;
+constexpr UINT CMD_TRAY_SHAPE = 2003;
+constexpr UINT CMD_TRAY_POS = 2004;
+constexpr UINT CMD_TRAY_MIC = 2005;
+constexpr UINT CMD_TRAY_AUTOSTART = 2006;
+constexpr UINT CMD_TRAY_QUIT = 2007;
+
+std::wstring UrlEncode(const std::wstring& w) {
+    std::string u = WideToUtf8(w);
+    std::wstring out;
+    for (unsigned char c : u) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+            out += static_cast<wchar_t>(c);
+        } else if (c == ' ') {
+            out += L"%20";
+        } else {
+            wchar_t buf[8];
+            swprintf_s(buf, L"%%%02X", c);
+            out += buf;
+        }
+    }
+    return out;
+}
+
+struct MonEnumData {
+    std::vector<HMONITOR> list;
+};
+
+BOOL CALLBACK EnumMonProc(HMONITOR hm, HDC, LPRECT, LPARAM lp) {
+    auto* d = reinterpret_cast<MonEnumData*>(lp);
+    d->list.push_back(hm);
+    return TRUE;
+}
+
+std::wstring ExpandEnvW(const wchar_t* s) {
+    wchar_t buf[MAX_PATH * 2]{};
+    DWORD n = ExpandEnvironmentStringsW(s, buf, MAX_PATH * 2);
+    return (n > 0 && n < MAX_PATH * 2) ? std::wstring(buf) : std::wstring(s);
+}
+
+std::wstring FirstExistingPath(std::initializer_list<const wchar_t*> paths) {
+    for (const wchar_t* raw : paths) {
+        std::wstring p = ExpandEnvW(raw);
+        if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return p;
+    }
+    return {};
+}
+
+std::wstring FindBrowserExe(const std::wstring& hint) {
+    std::wstring low = hint;
+    for (auto& c : low) c = towlower(c);
+    if (low.find(L"brave") != std::wstring::npos) {
+        return FirstExistingPath({
+            L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+            L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+            L"%ProgramFiles(x86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
+        });
+    }
+    if (low.find(L"chrome") != std::wstring::npos) {
+        return FirstExistingPath({
+            L"%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
+            L"%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe",
+            L"%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
+        });
+    }
+    if (low.find(L"edge") != std::wstring::npos) {
+        return FirstExistingPath({
+            L"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+            L"%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"
+        });
+    }
+    if (low.find(L"firefox") != std::wstring::npos) {
+        return FirstExistingPath({
+            L"%ProgramFiles%\\Mozilla Firefox\\firefox.exe",
+            L"%ProgramFiles(x86)%\\Mozilla Firefox\\firefox.exe"
+        });
+    }
+    return {};
+}
+
+void OpenTargetWithOptionalBrowser(const std::wstring& target, const std::wstring& browserHint) {
+    if (!browserHint.empty()) {
+        std::wstring exe = FindBrowserExe(browserHint);
+        if (!exe.empty()) {
+            std::wstring arg = L"\"" + target + L"\"";
+            ShellExecuteW(nullptr, L"open", exe.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
+            return;
+        }
+    }
+    ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void SendKeyChord(WORD mod, WORD vk) {
+    INPUT in[4]{};
+    in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = mod;
+    in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = vk;
+    in[2].type = INPUT_KEYBOARD; in[2].ki.wVk = vk; in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[3].type = INPUT_KEYBOARD; in[3].ki.wVk = mod; in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, in, sizeof(INPUT));
+}
+
+} // namespace
+
+PulseIslandApp::PulseIslandApp() {
+    expandSpring_.Snap(1.0f);      // start expanded so it's visible on boot
+    hideSpring_.Snap(0.0f);
+    userWantsVisible_ = false;     // auto-hide is active from the start
+    expanded_ = true;              // start expanded
+    tuckSpring_.Snap(0.0f);
+    hoverSpring_.Snap(0.0f);
+    dodgeSpring_.Snap(0.0f);
+    collapsedWSpring_.Snap(244.0f);
+    collapsedHSpring_.Snap(34.0f);
+    tabSlideSpring_.Snap(0.0f);
+    tabContentSlide_.Snap(0.0f);
+    pressSpring_.Snap(0.0f);
+    volumeBarSpring_.Snap(0.5f);
+    brightBarSpring_.Snap(75.0f);
+    lastFrame_ = std::chrono::steady_clock::now();
+}
+
+PulseIslandApp::~PulseIslandApp() {
+    if (timerPeriodActive_) {
+        timeEndPeriod(1);
+        timerPeriodActive_ = false;
+    }
+    mirror_.Stop();
+    phoneShare_.Stop();
+    if (hwnd_) {
+        RevokeDragDrop(hwnd_);
+        RemoveClipboardFormatListener(hwnd_);
+        UnregisterHotKey(hwnd_, HOTKEY_TOGGLE);
+        UnregisterHotKey(hwnd_, HOTKEY_MIC_MUTE);
+        UnregisterHotKey(hwnd_, HOTKEY_DESKTOP_ICONS);
+        RemoveTrayIcon();
+    }
+    if (trayIcon_) {
+        DestroyIcon(trayIcon_);
+        trayIcon_ = nullptr;
+    }
+    if (dropTarget_) {
+        dropTarget_->Release();
+        dropTarget_ = nullptr;
+    }
+    // Unregister context menu
+    UnregisterContextMenu();
+    sensors_.Stop();
+    media_.Stop();
+}
+
+bool PulseIslandApp::Init(HINSTANCE hInst) {
+    hInst_ = hInst;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WndProcStatic;
+    wc.hInstance = hInst_;
+    wc.lpszClassName = L"PulseIslandStageWnd";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hIcon = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_PULSEISLAND), IMAGE_ICON,
+                                            GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_PULSEISLAND), IMAGE_ICON,
+                                              GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+    if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    if (!wc.hIconSm) wc.hIconSm = wc.hIcon;
+    if (!RegisterClassExW(&wc)) { AppLog("RegisterClassExW failed", GetLastError()); return false; }
+
+    hwnd_ = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        wc.lpszClassName, L"PulseIsland", WS_POPUP,
+        0, 0, IslandRenderer::STAGE_W, IslandRenderer::STAGE_H,
+        nullptr, nullptr, hInst_, this);
+    if (!hwnd_) { AppLog("CreateWindowExW failed", GetLastError()); return false; }
+
+    msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+    PositionWindowOnMonitor(store_.GetSettings().monitorIndex);
+    if (!renderer_.Init(hwnd_, dpiScale_)) { AppLog("renderer_.Init failed"); return false; }
+
+    AddClipboardFormatListener(hwnd_);
+    RegisterHotKey(hwnd_, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, VK_SPACE);
+    RegisterHotKey(hwnd_, HOTKEY_MIC_MUTE, MOD_CONTROL | MOD_ALT, 'M');
+    RegisterHotKey(hwnd_, HOTKEY_DESKTOP_ICONS, MOD_CONTROL | MOD_ALT, 'I'); // Ctrl+Alt+I to toggle desktop icons
+
+    // Sample wallpaper accent synchronously after window creation for immediate theme colors
+    if (SampleWallpaperAccent(wallpaperAccent_)) {
+        hasWallpaperAccent_ = true;
+    }
+
+    dropTarget_ = new ShelfDropTarget(
+        [this](bool entering) {
+            dragHover_ = entering ? 1.0f : 0.0f;
+            if (entering && !expanded_) {
+                SwitchTab(IslandTab::Shelf);
+                SetExpanded(true);
+            }
+            EnsureFastTimer();
+        },
+        [this](const std::vector<std::wstring>& files) {
+            store_.AddShelfFiles(files);
+            SwitchTab(IslandTab::Shelf);
+            SetExpanded(true);
+            ShowToast(L"Added to Shelf");
+        }
+    );
+    RegisterDragDrop(hwnd_, dropTarget_);
+
+    InitTrayIcon();
+    media_.Start();
+    sensors_.Start(hwnd_);
+    // Defer the first weather refresh to the idle timer so network lookups
+    // (geolocation + forecast) don't block startup right after boot.
+    RefreshWallpaperAccentAsync();
+    RefreshPulseWallTheme();
+
+    SyncAutostartRegistry(store_.GetSettings().launchAtLogin);
+
+    // Register context menu if enabled
+    if (store_.GetSettings().contextMenuAddToShelf) {
+        RegisterContextMenu();
+    }
+
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    SetTimer(hwnd_, TIMER_IDLE, 1000, nullptr);
+    SetTimer(hwnd_, TIMER_FG, 250, nullptr);
+    EnsureFastTimer();
+
+    {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "Init done: pos=(%d,%d) size=(%d,%d) dpi=%.2f monitorX=(%d-%d)",
+                 currentWinX_, baseY_, physW_, physW_, dpiScale_, monLeft_, monRight_);
+        AppLog(msg);
+    }
+    Tick();
+    return true;
+}
+
+void PulseIslandApp::EnsureFastTimer() {
+    if (!fastTimerActive_ && hwnd_) {
+        if (!timerPeriodActive_) {
+            timeBeginPeriod(1);
+            timerPeriodActive_ = true;
+        }
+        SetTimer(hwnd_, TIMER_ANIM, 8, nullptr);
+        fastTimerActive_ = true;
+    }
+}
+
+void PulseIslandApp::RefreshWallpaperAccentAsync() {
+    HWND target = hwnd_;
+    QueueUserWorkItem([](LPVOID p) -> DWORD {
+        HWND wnd = static_cast<HWND>(p);
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        D2D1_COLOR_F col{};
+        if (SampleWallpaperAccent(col)) {
+            uint8_t r = static_cast<uint8_t>(std::clamp(col.r * 255.0f, 0.0f, 255.0f));
+            uint8_t g = static_cast<uint8_t>(std::clamp(col.g * 255.0f, 0.0f, 255.0f));
+            uint8_t b = static_cast<uint8_t>(std::clamp(col.b * 255.0f, 0.0f, 255.0f));
+            WPARAM packed = (static_cast<WPARAM>(r) << 16) | (static_cast<WPARAM>(g) << 8) | static_cast<WPARAM>(b);
+            PostMessageW(wnd, WM_WALLPAPER_ACCENT, packed, 1);
+        }
+        CoUninitialize();
+        return 0;
+    }, target, WT_EXECUTEDEFAULT);
+}
+
+void PulseIslandApp::PositionWindowOnMonitor(int monitorIdx) {
+    MonEnumData med;
+    EnumDisplayMonitors(nullptr, nullptr, EnumMonProc, reinterpret_cast<LPARAM>(&med));
+    monitorCount_ = std::max(1, static_cast<int>(med.list.size()));
+
+    HMONITOR mon = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (!med.list.empty()) {
+        int idx = std::clamp(monitorIdx, 0, static_cast<int>(med.list.size()) - 1);
+        if (monitorIdx == 0) {
+            // Put primary monitor first when index == 0
+            HMONITOR pri = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+            mon = pri;
+        } else {
+            mon = med.list[idx];
+        }
+    }
+    activeMonitor_ = mon;
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(mon, &mi);
+
+    UINT dpi = GetDpiForWindow(hwnd_);
+    dpiScale_ = std::max(1.0f, static_cast<float>(dpi) / 96.0f);
+
+    int physW = static_cast<int>(IslandRenderer::STAGE_W * dpiScale_);
+    int physH = static_cast<int>(IslandRenderer::STAGE_H * dpiScale_);
+    monLeft_ = mi.rcMonitor.left;
+    monRight_ = mi.rcMonitor.right;
+    physW_ = physW;
+    baseX_ = mi.rcMonitor.left + ((mi.rcMonitor.right - mi.rcMonitor.left) - physW) / 2;
+    baseY_ = mi.rcMonitor.top;
+
+    float monDipW = static_cast<float>(mi.rcMonitor.right - mi.rcMonitor.left) / dpiScale_;
+    float centerDip = monDipW * 0.5f;
+    float rightTargetCenterDip = std::max(centerDip, monDipW - 352.0f);
+    maxDodgeDip_ = std::max(0.0f, rightTargetCenterDip - centerDip);
+
+    float initDodge = ComputeTargetDodgeDip();
+    dodgeSpring_.Snap(initDodge);
+    currentWinX_ = std::clamp(baseX_ + static_cast<int>(std::round(initDodge * dpiScale_)),
+                              monLeft_, std::max(monLeft_, monRight_ - physW_));
+    SetWindowPos(hwnd_, HWND_TOPMOST, currentWinX_, baseY_, physW, physH, SWP_NOACTIVATE | SWP_NOZORDER);
+}
+
+bool PulseIslandApp::CheckBrowserDodgeActive() {
+    HWND fg = GetForegroundWindow();
+    auto now = std::chrono::steady_clock::now();
+    if (fg == lastFgHwnd_ &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - lastFgCheck_).count() < 180) {
+        return lastFgBrowserMax_;
+    }
+    lastFgHwnd_ = fg;
+    lastFgCheck_ = now;
+    lastFgBrowserMax_ = false;
+
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(activeMonitor_, &mi)) return false;
+    LONG centerX = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+
+    static const wchar_t* kSkipOverlays[] = {
+        L"screenclippinghost.exe", L"snippingtool.exe", L"shellexperiencehost.exe",
+        L"startmenuexperiencehost.exe", L"searchhost.exe", L"searchapp.exe",
+        L"textinputhost.exe", L"lockapp.exe", L"pulseisland.exe"
+    };
+    static const wchar_t* kBrowsers[] = {
+        L"brave.exe", L"chrome.exe", L"msedge.exe", L"firefox.exe",
+        L"opera.exe", L"vivaldi.exe", L"arc.exe", L"zen.exe",
+        L"waterfox.exe", L"floorp.exe", L"thorium.exe"
+    };
+
+    for (HWND w = GetTopWindow(nullptr); w; w = GetWindow(w, GW_HWNDNEXT)) {
+        if (w == hwnd_ || !IsWindowVisible(w) || IsIconic(w)) continue;
+
+        BOOL cloaked = FALSE;
+        if (SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
+
+        if (MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) != activeMonitor_) continue;
+
+        RECT wr{};
+        if (!GetWindowRect(w, &wr)) continue;
+        if ((wr.right - wr.left) < 160 || (wr.bottom - wr.top) < 100) continue;
+
+        // Only inspect windows covering the top-center strip where PulseIsland docks
+        if (wr.top > mi.rcWork.top + 14 || wr.bottom < mi.rcWork.top + 80 ||
+            wr.right < centerX - 140 || wr.left > centerX + 140) {
+            continue;
+        }
+
+        wchar_t cls[64]{};
+        GetClassNameW(w, cls, 64);
+        if (_wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0 ||
+            _wcsicmp(cls, L"Shell_TrayWnd") == 0 || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0) {
+            continue;
+        }
+
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (pid <= 4) continue;
+        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!hProc) continue;
+        wchar_t exe[MAX_PATH]{};
+        DWORD len = MAX_PATH;
+        bool ok = (QueryFullProcessImageNameW(hProc, 0, exe, &len) != FALSE);
+        CloseHandle(hProc);
+        if (!ok) continue;
+
+        std::wstring path = exe;
+        auto slash = path.find_last_of(L"\\/");
+        std::wstring name = (slash == std::wstring::npos) ? path : path.substr(slash + 1);
+        for (auto& c : name) c = towlower(c);
+
+        bool isTransientOverlay = false;
+        for (const auto* ov : kSkipOverlays) {
+            if (name == ov) { isTransientOverlay = true; break; }
+        }
+        if (isTransientOverlay) continue;
+
+        // First real app window covering top-center determines whether a browser is on top
+        bool maximizedOrTopWide = IsZoomed(w) ||
+            (wr.top <= mi.rcWork.top + 10 && (wr.right - wr.left) >= (mi.rcWork.right - mi.rcWork.left) - 48);
+        if (!maximizedOrTopWide) return false;
+
+        for (const auto* b : kBrowsers) {
+            if (name == b) {
+                lastFgBrowserMax_ = true;
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+float PulseIslandApp::ComputeTargetDodgeDip() {
+    auto s = store_.GetSettings();
+    if (s.posMode == 2) return maxDodgeDip_;
+    if (s.posMode == 1) return 0.0f;
+    return CheckBrowserDodgeActive() ? browserOffsetDip_ : 0.0f;
+}
+
+void PulseIslandApp::SetExpanded(bool expand) {
+    if (expand) {
+        userWantsVisible_ = true; // manual intent always overrides auto-hide when showing
+    } else {
+        userWantsVisible_ = false; // user manually closed: allow auto-hide again
+    }
+    if (expanded_ == expand) return;
+    if (!expand && editMode_ != 0) ExitEditMode(true);
+    if (!expand && mirrorActive_) {
+        mirror_.Stop();
+        mirrorActive_ = false;
+    }
+    expanded_ = expand;
+    expandSpring_.target = expand ? 1.0f : 0.0f;
+    BOOL animOn = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animOn, 0);
+    if (!animOn) expandSpring_.Snap(expand ? 1.0f : 0.0f);
+    EnsureFastTimer();
+}
+
+void PulseIslandApp::SwitchTab(IslandTab tab) {
+    if (activeTab_ == tab) return;
+    int oldIdx = static_cast<int>(activeTab_);
+    int newIdx = static_cast<int>(tab);
+    if (editMode_ != 0) ExitEditMode(true);
+    if (mirrorActive_ && tab != IslandTab::Now) {
+        mirror_.Stop();
+        mirrorActive_ = false;
+    }
+    activeTab_ = tab;
+    BOOL animOn = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animOn, 0);
+    if (animOn) {
+        tabFadeAlpha_ = 0.05f;
+        tabSlideSpring_.target = static_cast<float>(newIdx);
+        tabContentSlide_.Snap((newIdx > oldIdx) ? 20.0f : -20.0f);
+        tabContentSlide_.target = 0.0f;
+    } else {
+        tabFadeAlpha_ = 1.0f;
+        tabSlideSpring_.Snap(static_cast<float>(newIdx));
+        tabContentSlide_.Snap(0.0f);
+    }
+    EnsureFastTimer();
+}
+
+void PulseIslandApp::EnterEditMode(int mode) {
+    editMode_ = mode;
+    editBuffer_ = (mode == 2) ? store_.GetQuickNote() : L"";
+    LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~WS_EX_NOACTIVATE);
+    SetForegroundWindow(hwnd_);
+    SetFocus(hwnd_);
+    EnsureFastTimer();
+}
+
+void PulseIslandApp::ExitEditMode(bool commit) {
+    if (editMode_ == 0) return;
+    if (commit) {
+        if (editMode_ == 1 && !editBuffer_.empty()) {
+            store_.AddTodo(editBuffer_);
+            ShowToast(L"Task added");
+        } else if (editMode_ == 2) {
+            store_.SetQuickNote(editBuffer_);
+            ShowToast(L"Note saved");
+        } else if (editMode_ == 3 && !editBuffer_.empty()) {
+            ShowToast(L"Voice assistant removed");
+        }
+    }
+    editMode_ = 0;
+    editBuffer_.clear();
+    LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE);
+}
+
+void PulseIslandApp::ShowToast(const std::wstring& msg) {
+    statusToast_ = msg;
+    statusToastAlpha_ = 1.0f;
+    EnsureFastTimer();
+}
+
+void PulseIslandApp::SyncAutostartRegistry(bool enable) {
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+        if (enable) {
+            wchar_t exePath[MAX_PATH] = {};
+            GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            std::wstring val = std::wstring(L"\"") + exePath + L"\"";
+            RegSetValueExW(hk, L"PulseIsland", 0, REG_SZ, reinterpret_cast<const BYTE*>(val.c_str()),
+                           static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t)));
+        } else {
+            RegDeleteValueW(hk, L"PulseIsland");
+        }
+        RegCloseKey(hk);
+    }
+}
+
+void PulseIslandApp::InitTrayIcon() {
+    int smW = GetSystemMetrics(SM_CXSMICON);
+    int smH = GetSystemMetrics(SM_CYSMICON);
+    if (hwnd_) {
+        UINT dpi = GetDpiForWindow(hwnd_);
+        smW = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+        smH = GetSystemMetricsForDpi(SM_CYSMICON, dpi);
+    }
+    trayIcon_ = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_PULSEISLAND), IMAGE_ICON, smW, smH, LR_DEFAULTCOLOR));
+    nid_.cbSize = sizeof(nid_);
+    nid_.hWnd = hwnd_;
+    nid_.uID = 1;
+    nid_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    nid_.uCallbackMessage = WM_TRAYICON;
+    nid_.hIcon = trayIcon_ ? trayIcon_ : LoadIconW(nullptr, IDI_APPLICATION);
+    wcscpy_s(nid_.szTip, L"PulseIsland (Click notch to open, Scroll for volume)");
+    trayAdded_ = (Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE);
+}
+
+void PulseIslandApp::RemoveTrayIcon() {
+    if (trayAdded_) {
+        Shell_NotifyIconW(NIM_DELETE, &nid_);
+        trayAdded_ = false;
+    }
+}
+
+void PulseIslandApp::ShowTrayMenu() {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, CMD_TRAY_OPEN, expanded_ ? L"Collapse Island" : L"Open Island (Ctrl+Alt+Space)");
+    auto s = store_.GetSettings();
+    static const wchar_t* kThemeNames[] = {L"Liquid Glass", L"Solid Black", L"Candy Glass", L"Light Glass", L"Graphite", L"Cyberpunk", L"Minimal", L"Pastel", L"Neon", L"Monochrome", L"Nature"};
+    static const wchar_t* kPosNames[] = {L"Browser Drag", L"Center", L"Right", L"T-Left", L"B-Left", L"B-Cntr", L"B-Rght"};
+    std::wstring themeLbl = std::wstring(L"Cycle Theme (") + kThemeNames[std::clamp(s.themeIndex, 0, 10)] + L")";
+    std::wstring posLbl = std::wstring(L"Position: ") + kPosNames[std::clamp(s.posMode, 0, 6)];
+    AppendMenuW(menu, MF_STRING, CMD_TRAY_THEME, themeLbl.c_str());
+    AppendMenuW(menu, MF_STRING | (s.dockedNotch ? MF_CHECKED : 0), CMD_TRAY_SHAPE, L"Top-Docked Notch (uncheck for Floating Pill)");
+    AppendMenuW(menu, MF_STRING, CMD_TRAY_POS, posLbl.c_str());
+    AppendMenuW(menu, MF_STRING, CMD_TRAY_MIC, L"Toggle Mic Mute (Ctrl+Alt+M)");
+    AppendMenuW(menu, MF_STRING | (s.launchAtLogin ? MF_CHECKED : 0), CMD_TRAY_AUTOSTART, L"Launch at Windows Sign-in");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_TRAY_QUIT, L"Exit PulseIsland");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd_);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd_, nullptr);
+    DestroyMenu(menu);
+}
+
+// Context menu integration for "Add to Shelf"
+void PulseIslandApp::RegisterContextMenu() {
+    // Register context menu handler in Windows registry
+    HKEY hk;
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, L"*\\shell\\PulseIslandAddToShelf", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+        RegSetValueExW(hk, L"MUIVerb", 0, REG_SZ, reinterpret_cast<const BYTE*>(L"Add to PulseIsland Shelf"), 44);
+        RegSetValueExW(hk, L"Icon", 0, REG_SZ, reinterpret_cast<const BYTE*>(L"pulseisland.exe,0"), 40);
+        RegCloseKey(hk);
+    }
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, L"*\\shell\\PulseIslandAddToShelf\\command", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+        wchar_t exePath[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        std::wstring cmd = std::wstring(L"\"") + exePath + L"\" --add-to-shelf \"%1\"";
+        RegSetValueExW(hk, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()), static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(hk);
+    }
+}
+
+void PulseIslandApp::UnregisterContextMenu() {
+    RegDeleteTreeW(HKEY_CLASSES_ROOT, L"*\\shell\\PulseIslandAddToShelf");
+}
+
+void PulseIslandApp::AddShelfFile(const std::wstring& file) {
+    store_.AddShelfFiles({file});
+    ShowToast(L"Added to Shelf: " + std::filesystem::path(file).filename().wstring());
+}
+
+int PulseIslandApp::Run() {
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return static_cast<int>(msg.wParam);
+}
+
+void PulseIslandApp::RefreshPulseWallTheme() {
+    auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPwCheck_).count() < 1200 && hasPulseWallTheme_) {
+        return;
+    }
+    lastPwCheck_ = now;
+    std::wstring cfgPath = ExpandEnvW(L"%LOCALAPPDATA%\\PulseWall\\config.dat");
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(cfgPath.c_str(), GetFileExInfoStandard, &fad)) {
+        hasPulseWallTheme_ = false;
+        pulseWallStyle_ = -1;
+        return;
+    }
+    if (hasPulseWallTheme_ &&
+        fad.ftLastWriteTime.dwLowDateTime == lastPwMtime_.dwLowDateTime &&
+        fad.ftLastWriteTime.dwHighDateTime == lastPwMtime_.dwHighDateTime) {
+        return;
+    }
+    lastPwMtime_ = fad.ftLastWriteTime;
+    std::ifstream in(WideToUtf8(cfgPath), std::ios::binary);
+    if (!in.is_open()) return;
+    std::string line;
+    int style = -1, kind = 0, shader = 0;
+    std::wstring media;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind("tbStyle=", 0) == 0) style = std::clamp(atoi(line.c_str() + 8), 0, 12);
+        else if (line.rfind("kind=", 0) == 0) kind = std::clamp(atoi(line.c_str() + 5), 0, 2);
+        else if (line.rfind("shader=", 0) == 0) shader = std::clamp(atoi(line.c_str() + 7), 0, 7);
+        else if (line.rfind("media=", 0) == 0) media = Utf8ToWide(line.substr(6));
+    }
+    if (style >= 0) {
+        hasPulseWallTheme_ = true;
+        pulseWallStyle_ = style;
+        D2D1_COLOR_F p1 = pulseWallPrim_, p2 = pulseWallSec_;
+        if (SamplePulseWallPalette(kind, shader, media, p1, p2)) {
+            pulseWallPrim_ = p1;
+            pulseWallSec_ = p2;
+        }
+    }
+}
+
+void PulseIslandApp::Tick() {
+    RefreshPulseWallTheme();
+    auto now = std::chrono::steady_clock::now();
+    float dt = std::chrono::duration<float>(now - lastFrame_).count();
+    lastFrame_ = now;
+    dt = std::clamp(dt, 0.001f, 0.05f);
+    animTimeSec_ += dt;
+
+    if (timer_.running) {
+        if (timer_.stopwatch) {
+            timer_.elapsedSec += dt;
+        } else {
+            timer_.remainingSec -= dt;
+            if (timer_.remainingSec <= 0.0) {
+                timer_.remainingSec = 0.0;
+                timer_.running = false;
+                timer_.finished = true;
+                MessageBeep(MB_ICONINFORMATION);
+                SwitchTab(IslandTab::Timers);
+                SetExpanded(true);
+                ShowToast(L"Timer Finished!");
+            }
+        }
+    }
+
+    auto stats = sensors_.GetSnapshot();
+    auto media = media_.GetSnapshot();
+    media_.GetSpectrum(media.spectrum, media.beatEnergy);
+    auto s = store_.GetSettings();
+    auto weatherSnap = weather_.GetSnapshot();
+
+    // Smooth 120fps playhead extrapolation between 700ms SMTC snapshots
+    std::wstring trackKey = media.title + L"|" + media.artist + L"|" + media.appId;
+    if (trackKey != lastTrackKey_ || std::fabs(media.positionSec - smoothPosSec_) > 1.35) {
+        lastTrackKey_ = trackKey;
+        smoothPosSec_ = media.positionSec;
+        lastRawPosSec_ = media.positionSec;
+    } else if (media.hasSession && media.isPlaying) {
+        smoothPosSec_ += dt;
+        if (std::fabs(media.positionSec - lastRawPosSec_) > 0.05) {
+            lastRawPosSec_ = media.positionSec;
+            smoothPosSec_ += (media.positionSec - smoothPosSec_) * 0.25;
+        }
+    } else {
+        smoothPosSec_ = media.positionSec;
+    }
+    if (media.durationSec > 0.1) {
+        media.positionSec = std::clamp(smoothPosSec_, 0.0, media.durationSec);
+    }
+
+    // Request synced lyrics only for music playback (not YouTube/video/series)
+    if (media.hasSession && media.isMusic && !media.title.empty() && (showLyrics_ || activeTab_ == IslandTab::Media)) {
+        lyrics_.RequestTrack(media.title, media.artist);
+    }
+
+    // Bluetooth connect / low-battery Live Activity detection
+    if (!btInit_) {
+        prevBt_ = stats.btBatteries;
+        btInit_ = true;
+    } else {
+        for (const auto& cur : stats.btBatteries) {
+            bool found = false;
+            int prevPct = 100;
+            for (const auto& old : prevBt_) {
+                if (_wcsicmp(old.name.c_str(), cur.name.c_str()) == 0) {
+                    found = true;
+                    prevPct = old.percent;
+                    break;
+                }
+            }
+            if (!found) {
+                wchar_t msg[128];
+                swprintf_s(msg, L"%s connected • %d%%", cur.name.c_str(), cur.percent);
+                btToastText_ = msg;
+                btToast_ = 2.4f;
+                EnsureFastTimer();
+            } else if (cur.percent <= 20 && prevPct > 20) {
+                wchar_t msg[128];
+                swprintf_s(msg, L"Low Battery: %s (%d%%)", cur.name.c_str(), cur.percent);
+                btToastText_ = msg;
+                btToast_ = 2.6f;
+                EnsureFastTimer();
+            }
+        }
+        prevBt_ = stats.btBatteries;
+    }
+
+    // True fullscreen detection — hide the entire dock window during fullscreen apps
+    bool fsActive = stats.fullscreenAppActive && !userWantsVisible_;
+    static bool wasFullscreen = false;
+    if (fsActive && !wasFullscreen) {
+        // Entering fullscreen — completely hide the dock window
+        ShowWindow(hwnd_, SW_HIDE);
+    } else if (!fsActive && wasFullscreen) {
+        // Exiting fullscreen — restore the dock window
+        ShowWindow(hwnd_, SW_SHOWNA);
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
+    }
+    wasFullscreen = fsActive;
+
+    bool isStrip = (fsActive && s.fsMode == 1);
+    bool shouldHide = (fsActive && s.fsMode == 0);
+    hideSpring_.target = shouldHide ? 1.0f : 0.0f;
+    // Safety: if user manually wants it visible, force hide spring to 0 so it never stays hidden
+    if (userWantsVisible_) {
+        hideSpring_.Snap(0.0f);
+        hideSpring_.target = 0.0f;
+    }
+
+    bool expMoving = expandSpring_.Step(dt, expanded_ ? 14.0f : 16.0f, expanded_ ? 0.72f : 0.88f);
+    bool hideMoving = hideSpring_.Step(dt, 14.0f, 0.85f);
+
+    dodgeSpring_.target = ComputeTargetDodgeDip();
+    bool dodgeMoving = draggingIsland_ ? false : dodgeSpring_.Step(dt, 12.0f, 0.85f);
+
+    float monDipW = static_cast<float>(monRight_ - monLeft_) / dpiScale_;
+    float winMinDip = static_cast<float>(monLeft_ - baseX_) / dpiScale_;
+    float winMaxDip = static_cast<float>(std::max(monLeft_, monRight_ - physW_) - baseX_) / dpiScale_;
+    float winShiftDip = std::clamp(dodgeSpring_.val, winMinDip, winMaxDip);
+    float maxExtraDip = std::max(0.0f, (IslandRenderer::STAGE_W - collapsedWSpring_.val) * 0.5f - 10.0f);
+    float edgeExtraDip = std::clamp(dodgeSpring_.val - winShiftDip, -maxExtraDip, maxExtraDip);
+
+    int targetWinX = std::clamp(baseX_ + static_cast<int>(std::round(winShiftDip * dpiScale_)),
+                                monLeft_, std::max(monLeft_, monRight_ - physW_));
+    if (targetWinX != currentWinX_) {
+        currentWinX_ = targetWinX;
+        SetWindowPos(hwnd_, HWND_TOPMOST, currentWinX_, baseY_, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+
+    POINT curScreen{};
+    GetCursorPos(&curScreen);
+    RECT wRect{};
+    GetWindowRect(hwnd_, &wRect);
+    D2D1_POINT_2F curDip{
+        static_cast<float>(curScreen.x - wRect.left) / dpiScale_,
+        static_cast<float>(curScreen.y - wRect.top) / dpiScale_
+    };
+    mouseDip_ = curDip;
+
+    auto b = renderer_.GetCurrentBounds();
+    bool browserActive = (s.posMode == 0) && CheckBrowserDodgeActive();
+    browserTucked_ = browserActive;
+    browserPeekRevealed_ = false;
+    tuckSpring_.target = 0.0f;
+    bool tuckMoving = tuckSpring_.Step(dt, 16.0f, 0.85f);
+
+    bool over = (curDip.x >= b.left - 8 && curDip.x <= b.right + 8 && curDip.y >= b.top - 8 && curDip.y <= b.bottom + 12);
+    hoverSpring_.target = (over && !shouldHide) ? 1.0f : 0.0f;
+    bool hovMoving = hoverSpring_.Step(dt, 16.0f, 0.85f);
+
+    float targetH = isStrip ? 20.0f : (s.compactPill ? 28.0f : 34.0f);
+    float targetW = isStrip ? 298.0f
+                  : ((media.hasSession && media.isPlaying && media.isMusic) ? 326.0f
+                  : (timer_.running ? 276.0f : (weatherSnap.ready ? 268.0f : 244.0f)));
+    if (!isStrip && expandSpring_.val < 0.15f) {
+        if (volumeToast_ > 0.01f || brightnessToast_ > 0.01f) targetW = std::max(targetW, 276.0f);
+        if (micToast_ > 0.01f) targetW = std::max(targetW, 246.0f);
+        if (btToast_ > 0.01f) targetW = std::max(targetW, 294.0f);
+        if (dragHover_ > 0.01f) targetW = 298.0f;
+        targetW += 6.0f * hoverSpring_.val;
+        targetH += 1.5f * hoverSpring_.val;
+    }
+    (void)monDipW;
+    collapsedWSpring_.target = targetW;
+    collapsedHSpring_.target = targetH;
+    bool cwMoving = collapsedWSpring_.Step(dt, 14.0f, 0.80f);
+    bool chMoving = collapsedHSpring_.Step(dt, 16.0f, 0.82f);
+
+    bool tabPillMoving = tabSlideSpring_.Step(dt, 18.0f, 0.82f);
+    bool tabSlideMoving = tabContentSlide_.Step(dt, 20.0f, 0.85f);
+    bool pressMoving = pressSpring_.Step(dt, 24.0f, 0.75f);
+
+    volumeBarSpring_.target = media.masterMuted ? 0.0f : media.masterVolume;
+    bool volMoving = volumeBarSpring_.Step(dt, 20.0f, 0.86f);
+    brightBarSpring_.target = static_cast<float>(brightnessPct_);
+    bool brMoving = brightBarSpring_.Step(dt, 20.0f, 0.86f);
+
+    if (volumeToast_ > 0.0f) volumeToast_ = std::max(0.0f, volumeToast_ - dt * 0.75f);
+    if (brightnessToast_ > 0.0f) brightnessToast_ = std::max(0.0f, brightnessToast_ - dt * 0.75f);
+    if (micToast_ > 0.0f) micToast_ = std::max(0.0f, micToast_ - dt * 0.75f);
+    if (btToast_ > 0.0f) btToast_ = std::max(0.0f, btToast_ - dt * 0.65f);
+    if (statusToastAlpha_ > 0.0f) statusToastAlpha_ = std::max(0.0f, statusToastAlpha_ - dt * 0.65f);
+    if (tabFadeAlpha_ < 1.0f) tabFadeAlpha_ = std::min(1.0f, tabFadeAlpha_ + dt * 7.5f);
+
+    if (over && !shouldHide) {
+        if (!insideBounds_) {
+            insideBounds_ = true;
+            hoverStart_ = now;
+        }
+        leaveStart_ = now;
+        if (!expanded_ && s.autoExpandOnHover &&
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - hoverStart_).count() > 210) {
+            SetExpanded(true);
+        }
+    } else {
+        if (insideBounds_) {
+            insideBounds_ = false;
+            leaveStart_ = now;
+        }
+        if (expanded_ && dragHover_ < 0.1f && draggingAction_ == HitAction::None) {
+            bool farAway = (curDip.y > b.bottom + 28.0f || curDip.x < b.left - 30.0f || curDip.x > b.right + 30.0f);
+            bool clickedOut = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) && !over;
+            if (clickedOut && !prevMouseDownOutside_) {
+                SetExpanded(false);
+            }
+            prevMouseDownOutside_ = clickedOut;
+            if (farAway && s.autoExpandOnHover &&
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - leaveStart_).count() > s.collapseDelayMs) {
+                SetExpanded(false);
+            }
+        } else {
+            prevMouseDownOutside_ = false;
+        }
+    }
+
+    RenderModel model;
+    model.expandProgress = expandSpring_.val;
+    model.hideProgress = hideSpring_.val;
+    model.tuckProgress = tuckSpring_.val;
+    model.edgeOffsetDip = edgeExtraDip;
+    model.hoverBoost = hoverSpring_.val;
+    model.pressAmount = pressSpring_.val;
+    model.collapsedW = collapsedWSpring_.val;
+    model.collapsedH = collapsedHSpring_.val;
+    model.volumeVisual = volumeBarSpring_.val;
+    model.brightnessVisual = brightBarSpring_.val;
+    model.volumeToast = volumeToast_;
+    model.brightnessToast = brightnessToast_;
+    model.brightnessPercent = brightnessPct_;
+    model.micToast = micToast_;
+    model.btToast = btToast_;
+    model.btToastText = btToastText_;
+    model.dragHover = dragHover_;
+    model.isStripMode = isStrip;
+    model.activeTab = activeTab_;
+    model.tabPillPos = tabSlideSpring_.val;
+    model.tabSlideOffset = tabContentSlide_.val;
+    model.tabFadeAlpha = tabFadeAlpha_;
+    model.dtSec = dt;
+    model.mousePos = mouseDip_;
+    model.animTimeSec = animTimeSec_;
+    model.media = std::move(media);
+    model.showLyrics = showLyrics_;
+    if (showLyrics_ && activeTab_ == IslandTab::Media) {
+        lyrics_.GetSnapshot(model.lyrics, model.lyricsLoading);
+    }
+    model.mirrorActive = mirrorActive_;
+    if (mirrorActive_ && mirror_.IsRunning()) {
+        if (mirror_.GetFrame(mirrorFrameBuf_, mirrorW_, mirrorH_, mirrorVer_)) {
+            model.mirrorBgra = &mirrorFrameBuf_;
+            model.mirrorW = mirrorW_;
+            model.mirrorH = mirrorH_;
+            model.mirrorVer = mirrorVer_;
+        }
+    }
+    model.phoneShareActive = phoneShare_.IsRunning();
+    if (model.phoneShareActive) {
+        model.phoneShareUrl = phoneShare_.GetUrl();
+        model.qrModules = phoneShare_.GetQrModules();
+        model.qrSize = phoneShare_.GetQrSize();
+    }
+    model.editMode = editMode_;
+    model.editBuffer = editBuffer_;
+    model.systemSubTab = systemSubTab_;
+    model.weather = weatherSnap;
+    model.hasWallpaperAccent = hasWallpaperAccent_;
+    model.wallpaperAccent = wallpaperAccent_;
+    model.hasPulseWallTheme = hasPulseWallTheme_;
+    model.pulseWallStyle = pulseWallStyle_;
+    model.pulseWallPrim = pulseWallPrim_;
+    model.pulseWallSec = pulseWallSec_;
+    model.stats = std::move(stats);
+    model.shelf = store_.GetShelf();
+    model.clips = store_.GetClipboardHistory();
+    model.todos = store_.GetTodos();
+    model.quickNote = store_.GetQuickNote();
+    model.timer = timer_;
+    model.settings = s;
+    model.monitorCount = monitorCount_;
+    model.statusToast = statusToast_;
+    model.statusToastAlpha = statusToastAlpha_;
+
+    // --- Three-layer theme blending (synced with PulseWall taskbar) ---
+    static float songBlend_ = 0.0f;
+    static float audioBlend_ = 0.0f;
+    static float screenBlend_ = 0.0f;
+
+    // When PulseWall is active, it takes absolute priority — no song/screen overrides.
+    bool pwActive = (model.hasPulseWallTheme && model.pulseWallStyle >= 0 && model.pulseWallStyle <= 12);
+
+    // 1. Wallpaper adaptive colors (base layer)
+    D2D1_COLOR_F baseA, baseB;
+    if (pwActive) {
+        baseA = model.pulseWallPrim;
+        baseB = model.pulseWallSec;
+    } else if (model.hasWallpaperAccent) {
+        baseA = model.wallpaperAccent;
+        baseB = model.wallpaperAccent;
+    } else {
+        baseA = D2D1::ColorF(0.35f, 0.80f, 1.00f, 1.0f);
+        baseB = D2D1::ColorF(0.42f, 0.56f, 0.98f, 1.0f);
+    }
+
+    // 2. Song cover colors — blend on top of base layer
+    // When music plays, song cover colors become the dominant island gradient.
+    float wantSong = (model.media.songColorsAvailable && model.media.isPlaying) ? 1.0f : 0.0f;
+    if (pwActive) wantSong *= 0.7f; // PulseWall active: song blends at 0.7f
+    D2D1_COLOR_F songA = baseA;
+    D2D1_COLOR_F songB = baseB;
+    if (wantSong > 0.0f) {
+        songA = model.media.songPrimary;
+        songB = model.media.songSecondary;
+    }
+    SmoothBlend(songBlend_, wantSong, dt, 5.0f, 3.2f);
+    D2D1_COLOR_F liveA = LerpColorF(baseA, songA, songBlend_);
+    D2D1_COLOR_F liveB = LerpColorF(baseB, songB, songBlend_);
+
+    // 3. Screen/video frame colors — only blend when PulseWall is NOT active
+    float wantScreen = 0.0f;
+    if (!pwActive && !fsActive && model.media.dockFollowVideo && model.media.isPlaying && !model.media.isMusic) {
+        wantScreen = 0.6f;
+        HWND fg = GetForegroundWindow();
+        if (fg && fg != hwnd_ && IsWindowVisible(fg)) {
+            D2D1_COLOR_F scrA, scrB;
+            if (SampleScreenPalette(fg, scrA, scrB)) {
+                model.screenPalA = scrA;
+                model.screenPalB = scrB;
+            }
+        }
+    }
+    // Fade screen blend when not sampling
+    if (wantScreen > 0.0f) {
+        screenBlend_ = std::min(1.0f, screenBlend_ + 0.03f);
+    } else {
+        screenBlend_ = std::max(0.0f, screenBlend_ - 0.05f);
+    }
+    if (!pwActive && screenBlend_ > 0.001f) {
+        liveA = LerpColorF(liveA, model.screenPalA, screenBlend_);
+        liveB = LerpColorF(liveB, model.screenPalB, screenBlend_);
+    }
+
+    // Audio blend — pulses accent brightness with beat energy (always applies subtly)
+    float wantAudio = (model.media.isPlaying && model.media.beatEnergy > 0.02f) ? 0.3f : 0.0f;
+    SmoothBlend(audioBlend_, wantAudio, dt, 9.5f, 3.6f);
+    if (audioBlend_ > 0.001f) {
+        float pulse = 1.0f + model.media.beatEnergy * 0.3f * audioBlend_;
+        liveA.r = std::min(1.0f, liveA.r * pulse);
+        liveA.g = std::min(1.0f, liveA.g * pulse);
+        liveA.b = std::min(1.0f, liveA.b * pulse);
+        liveB.r = std::min(1.0f, liveB.r * pulse);
+        liveB.g = std::min(1.0f, liveB.g * pulse);
+        liveB.b = std::min(1.0f, liveB.b * pulse);
+    }
+
+    model.songBlend = songBlend_;
+    model.audioBlend = audioBlend_;
+    model.screenBlend = screenBlend_;
+    model.adaptiveAccent = liveA;
+    model.adaptiveSecondary = liveB;
+
+    renderer_.Render(model);
+
+    bool needFast = expMoving || hideMoving || tuckMoving || hovMoving || dodgeMoving ||
+                    cwMoving || chMoving || tabPillMoving || tabSlideMoving ||
+                    pressMoving || volMoving || brMoving ||
+                    expanded_ || (model.media.isPlaying && model.media.isMusic) || model.media.beatEnergy > 0.02f ||
+                    timer_.running || volumeToast_ > 0.0f || brightnessToast_ > 0.0f ||
+                    micToast_ > 0.0f || btToast_ > 0.0f || statusToastAlpha_ > 0.0f ||
+                    tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_;
+    if (needFast && !fastTimerActive_) {
+        EnsureFastTimer();
+    } else if (!needFast && fastTimerActive_) {
+        KillTimer(hwnd_, TIMER_ANIM);
+        fastTimerActive_ = false;
+        if (timerPeriodActive_) {
+            timeEndPeriod(1);
+            timerPeriodActive_ = false;
+        }
+    }
+}
+
+void PulseIslandApp::ApplyScrub(HitAction act, const D2D1_RECT_F& r, float xDip) {
+    float w = r.right - r.left;
+    if (w <= 1.0f) return;
+    float pct = std::clamp((xDip - r.left) / w, 0.0f, 1.0f);
+    if (act == HitAction::VolumeBar) {
+        media_.SetMasterVolume(pct);
+    } else if (act == HitAction::MediaSeek) {
+        auto snap = media_.GetSnapshot();
+        if (snap.durationSec > 0.5) {
+            media_.Seek(pct * snap.durationSec);
+        }
+    }
+}
+
+void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
+    switch (hz.action) {
+        case HitAction::SelectTab:
+            SwitchTab(static_cast<IslandTab>(std::clamp(hz.payload, 0, static_cast<int>(IslandTab::Count) - 1)));
+            break;
+        case HitAction::ToggleExpand:
+            SetExpanded(!expanded_);
+            break;
+        case HitAction::MediaPrev: media_.Previous(); break;
+        case HitAction::MediaPlayPause: media_.PlayPause(); break;
+        case HitAction::MediaNext: media_.Next(); break;
+        case HitAction::MediaMute: media_.ToggleMute(); break;
+        case HitAction::VolumeBar:
+        case HitAction::MediaSeek:
+            ApplyScrub(hz.action, hz.rect, xDip);
+            break;
+        case HitAction::MicToggle: {
+            bool muted = media_.ToggleMicMute();
+            micToast_ = 1.6f;
+            ShowToast(muted ? L"Microphone Muted" : L"Microphone Live");
+            break;
+        }
+        case HitAction::CycleOutput: {
+            std::wstring name = media_.CycleOutputDevice();
+            if (!name.empty()) ShowToast(L"Out: " + name);
+            else ShowToast(L"Single audio output");
+            break;
+        }
+        case HitAction::ToggleLyrics:
+            showLyrics_ = !showLyrics_;
+            break;
+        case HitAction::ToggleMirror:
+            if (mirrorActive_) {
+                mirror_.Stop();
+                mirrorActive_ = false;
+            } else {
+                if (mirror_.Start()) mirrorActive_ = true;
+                else ShowToast(L"No camera detected");
+            }
+            break;
+        case HitAction::QuickAction:
+            if (hz.payload == 0) ShellExecuteW(nullptr, L"open", L"explorer.exe", nullptr, nullptr, SW_SHOWNORMAL);
+            else if (hz.payload == 1) ShellExecuteW(nullptr, L"open", L"ms-settings:", nullptr, nullptr, SW_SHOWNORMAL);
+            else if (hz.payload == 2) ShellExecuteW(nullptr, L"open", L"ms-screenclip:", nullptr, nullptr, SW_SHOWNORMAL);
+            SetExpanded(false);
+            break;
+        case HitAction::ToggleTodo:
+            store_.ToggleTodo(static_cast<size_t>(hz.payload));
+            break;
+        case HitAction::DeleteTodo:
+            store_.DeleteTodo(static_cast<size_t>(hz.payload));
+            break;
+        case HitAction::AddTodoFromClip: {
+            auto clips = store_.GetClipboardHistory();
+            if (!clips.empty()) {
+                store_.AddTodo(clips[0].preview);
+                ShowToast(L"Added Clipboard to To-Dos");
+            } else {
+                ShowToast(L"Copy text first to add");
+            }
+            break;
+        }
+        case HitAction::EditTodoStart:
+            EnterEditMode(1);
+            break;
+        case HitAction::EditNoteStart:
+            EnterEditMode(2);
+            break;
+        case HitAction::PasteNoteFromClip: {
+            auto clips = store_.GetClipboardHistory();
+            if (!clips.empty()) {
+                store_.SetQuickNote(clips[0].text);
+                if (editMode_ == 2) editBuffer_ = clips[0].text;
+                ShowToast(L"Note updated");
+            }
+            break;
+        }
+        case HitAction::ShelfOpen: {
+            auto sh = store_.GetShelf();
+            if (static_cast<size_t>(hz.payload) < sh.size()) {
+                ShellExecuteW(nullptr, L"open", sh[hz.payload].path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            break;
+        }
+        case HitAction::ShelfCopyPath: {
+            std::wstring msg = store_.CopyShelfItem(hwnd_, static_cast<size_t>(hz.payload));
+            if (!msg.empty()) ShowToast(msg);
+            break;
+        }
+        case HitAction::ShelfConvert: {
+            std::wstring msg = store_.ConvertShelfImage(static_cast<size_t>(hz.payload));
+            ShowToast(msg.empty() ? L"Convert failed" : msg);
+            break;
+        }
+        case HitAction::ShelfExportPdf: {
+            std::wstring pdf = store_.ExportShelfImagesToPdf();
+            if (!pdf.empty()) {
+                ShowToast(L"Exported PDF to Shelf!");
+                ShellExecuteW(nullptr, L"open", pdf.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            } else {
+                ShowToast(L"Add images to Shelf first");
+            }
+            break;
+        }
+        case HitAction::RefreshWeather:
+            weather_.Refresh(true);
+            ShowToast(L"Refreshing weather...");
+            break;
+        case HitAction::SystemSubTab:
+            systemSubTab_ = hz.payload;
+            break;
+        case HitAction::SystemPingNow:
+            sensors_.RefreshNow();
+            ShowToast(L"Refreshing ping & ports...");
+            break;
+        case HitAction::DevPortOpen: {
+            wchar_t url[64];
+            swprintf_s(url, L"http://localhost:%d", hz.payload);
+            ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        }
+        case HitAction::DevPortKill:
+            if (sensors_.KillProcessByPid(static_cast<uint32_t>(hz.payload))) ShowToast(L"Process terminated");
+            else ShowToast(L"Access denied (elevated)");
+            break;
+        case HitAction::ShelfRemove:
+            store_.RemoveShelfItem(static_cast<size_t>(hz.payload));
+            break;
+        case HitAction::ShelfPasteImg:
+            if (store_.PasteClipboardImageToShelf(hwnd_)) ShowToast(L"Image saved to Shelf");
+            else ShowToast(L"No image on Clipboard");
+            break;
+        case HitAction::ShelfTogglePhone:
+            if (phoneShare_.IsRunning()) {
+                phoneShare_.Stop();
+                ShowToast(L"Phone Drop stopped");
+            } else {
+                std::wstring shelfDir = GetDataDir() + L"\\shelf";
+                CreateDirectoryW(shelfDir.c_str(), nullptr);
+                bool ok = phoneShare_.Start(
+                    shelfDir,
+                    [this](const std::vector<std::wstring>& files) {
+                        store_.AddShelfFiles(files);
+                        ShowToast(L"Received file from Phone!");
+                    },
+                    [this](const std::wstring& txt) {
+                        store_.AddClipText(txt);
+                        ShowToast(L"Received text from Phone!");
+                    },
+                    [this]() { return store_.GetShelf(); }
+                );
+                ShowToast(ok ? L"Scan QR on phone Wi-Fi" : L"Failed to start server");
+            }
+            break;
+        case HitAction::ShelfClear:
+            store_.ClearShelf();
+            ShowToast(L"Shelf cleared");
+            break;
+        case HitAction::ClipCopy: {
+            auto clips = store_.GetClipboardHistory();
+            if (static_cast<size_t>(hz.payload) < clips.size()) {
+                store_.CopyTextToClipboard(hwnd_, clips[hz.payload].text);
+                ShowToast(L"Copied to Clipboard");
+            }
+            break;
+        }
+        case HitAction::ClipTranslate: {
+            auto clips = store_.GetClipboardHistory();
+            if (static_cast<size_t>(hz.payload) < clips.size()) {
+                const auto& c = clips[hz.payload];
+                std::wstring url = c.isUrl ? c.text : (L"https://translate.google.com/?sl=auto&tl=en&text=" + UrlEncode(c.text));
+                ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            break;
+        }
+        case HitAction::ClipClear:
+            store_.ClearClipboardHistory();
+            ShowToast(L"History cleared");
+            break;
+        case HitAction::TimerPreset:
+            timer_.running = false;
+            timer_.finished = false;
+            if (hz.payload == 0) {
+                timer_.stopwatch = true;
+                timer_.elapsedSec = 0.0;
+            } else {
+                timer_.stopwatch = false;
+                timer_.totalSec = static_cast<double>(hz.payload);
+                timer_.remainingSec = timer_.totalSec;
+            }
+            break;
+        case HitAction::TimerStartPause:
+            timer_.finished = false;
+            timer_.running = !timer_.running;
+            break;
+        case HitAction::TimerReset:
+            timer_.running = false;
+            timer_.finished = false;
+            if (timer_.stopwatch) timer_.elapsedSec = 0.0;
+            else timer_.remainingSec = timer_.totalSec;
+            break;
+        case HitAction::TimerAdjust:
+            if (!timer_.stopwatch) {
+                timer_.totalSec = std::clamp(timer_.totalSec + hz.payload, 60.0, 7200.0);
+                if (!timer_.running) timer_.remainingSec = timer_.totalSec;
+                else timer_.remainingSec = std::max(0.0, timer_.remainingSec + hz.payload);
+            }
+            break;
+        case HitAction::SettingTheme: {
+            auto s = store_.GetSettings();
+            s.themeIndex = (s.themeIndex + 1) % 11;
+            store_.UpdateSettings(s);
+            static const wchar_t* kThemeNames[] = {L"Liquid Glass", L"Solid Black", L"Candy Glass", L"Light Glass", L"Graphite", L"Cyberpunk", L"Minimal", L"Pastel", L"Neon", L"Monochrome", L"Nature"};
+            ShowToast(std::wstring(L"Theme: ") + kThemeNames[s.themeIndex]);
+            break;
+        }
+        case HitAction::SettingShape: {
+            auto s = store_.GetSettings();
+            s.dockedNotch = !s.dockedNotch;
+            store_.UpdateSettings(s);
+            ShowToast(s.dockedNotch ? L"Style: Top-Docked Notch" : L"Style: Floating Island");
+            break;
+        }
+        case HitAction::SettingFsMode: {
+            auto s = store_.GetSettings();
+            s.fsMode = (s.fsMode + 1) % 3;
+            store_.UpdateSettings(s);
+            static const wchar_t* kFsLbl[] = {L"Fullscreen: Hide", L"Fullscreen: Slim Strip", L"Fullscreen: Always On"};
+            ShowToast(kFsLbl[s.fsMode]);
+            break;
+        }
+        case HitAction::SettingHover: {
+            auto s = store_.GetSettings();
+            s.autoExpandOnHover = !s.autoExpandOnHover;
+            store_.UpdateSettings(s);
+            ShowToast(s.autoExpandOnHover ? L"Hover to Open: ON" : L"Click to Open: ON");
+            break;
+        }
+        case HitAction::SettingCompact: {
+            auto s = store_.GetSettings();
+            s.compactPill = !s.compactPill;
+            store_.UpdateSettings(s);
+            ShowToast(s.compactPill ? L"Notch Size: Slim" : L"Notch Size: Standard");
+            break;
+        }
+        case HitAction::SettingWallSync: {
+            auto s = store_.GetSettings();
+            s.wallpaperSync = !s.wallpaperSync;
+            store_.UpdateSettings(s);
+            if (s.wallpaperSync) RefreshWallpaperAccentAsync();
+            ShowToast(s.wallpaperSync ? L"Wallpaper Accent: ON" : L"Wallpaper Accent: OFF");
+            break;
+        }
+        case HitAction::SettingPosMode: {
+            auto s = store_.GetSettings();
+            s.posMode = (s.posMode + 1) % 7;
+            store_.UpdateSettings(s);
+            static const wchar_t* kPosToast[] = {L"Position: Drag in Browser (Default elsewhere)", L"Position: Fixed Center", L"Position: Fixed Right", L"Position: Fixed Top-Left", L"Position: Fixed Bottom-Left", L"Position: Fixed Bottom-Center", L"Position: Fixed Bottom-Right"};
+            ShowToast(kPosToast[s.posMode]);
+            break;
+        }
+        case HitAction::SettingMonitor: {
+            auto s = store_.GetSettings();
+            s.monitorIndex = (s.monitorIndex + 1) % std::max(1, monitorCount_);
+            store_.UpdateSettings(s);
+            PositionWindowOnMonitor(s.monitorIndex);
+            renderer_.ResizeDpi(dpiScale_);
+            ShowToast(L"Moved display");
+            break;
+        }
+        case HitAction::SettingAutostart: {
+            auto s = store_.GetSettings();
+            s.launchAtLogin = !s.launchAtLogin;
+            store_.UpdateSettings(s);
+            SyncAutostartRegistry(s.launchAtLogin);
+            ShowToast(s.launchAtLogin ? L"Autostart enabled" : L"Autostart disabled");
+            break;
+        }
+        case HitAction::SettingCustomAccent: {
+            auto s = store_.GetSettings();
+            s.useCustomAccent = !s.useCustomAccent;
+            store_.UpdateSettings(s);
+            ShowToast(s.useCustomAccent ? L"Custom Accent: ON" : L"Custom Accent: OFF");
+            break;
+        }
+        case HitAction::SettingPresetTheme: {
+            auto s = store_.GetSettings();
+            s.presetTheme = (s.presetTheme + 1) % 11;
+            if (s.presetTheme < 5) s.presetTheme = 5;
+            store_.UpdateSettings(s);
+            static const wchar_t* kPresetNames[] = {L"Liquid Glass", L"Solid Black", L"Candy Glass", L"Light Glass", L"Graphite", L"Cyberpunk", L"Minimal", L"Pastel", L"Neon", L"Monochrome", L"Nature"};
+            ShowToast(std::wstring(L"Preset: ") + kPresetNames[s.presetTheme]);
+            break;
+        }
+        case HitAction::SettingPosPreset: {
+            auto s = store_.GetSettings();
+            s.posPreset = (s.posPreset + 1) % 7;
+            store_.UpdateSettings(s);
+            static const wchar_t* kPosPresetNames[] = {L"Auto", L"Top-Center", L"Top-Right", L"Top-Left", L"Bottom-Center", L"Bottom-Left", L"Bottom-Right"};
+            ShowToast(std::wstring(L"Pos Preset: ") + kPosPresetNames[s.posPreset]);
+            break;
+        }
+        case HitAction::SettingTooltips: {
+            auto s = store_.GetSettings();
+            s.showHoverTooltips = !s.showHoverTooltips;
+            store_.UpdateSettings(s);
+            ShowToast(s.showHoverTooltips ? L"Hover Tooltips: ON" : L"Hover Tooltips: OFF");
+            break;
+        }
+        case HitAction::SettingPressFeedback: {
+            auto s = store_.GetSettings();
+            s.enablePressFeedback = !s.enablePressFeedback;
+            store_.UpdateSettings(s);
+            ShowToast(s.enablePressFeedback ? L"Press Feedback: ON" : L"Press Feedback: OFF");
+            break;
+        }
+        case HitAction::SettingSmoothColor: {
+            auto s = store_.GetSettings();
+            s.smoothColorTransitions = !s.smoothColorTransitions;
+            store_.UpdateSettings(s);
+            ShowToast(s.smoothColorTransitions ? L"Smooth Transitions: ON" : L"Smooth Transitions: OFF");
+            break;
+        }
+        case HitAction::SettingTextureCache: {
+            auto s = store_.GetSettings();
+            s.textureCaching = !s.textureCaching;
+            store_.UpdateSettings(s);
+            ShowToast(s.textureCaching ? L"Texture Cache: ON" : L"Texture Cache: OFF");
+            break;
+        }
+        case HitAction::SettingSmartRedraw: {
+            auto s = store_.GetSettings();
+            s.smartRedraw = !s.smartRedraw;
+            store_.UpdateSettings(s);
+            ShowToast(s.smartRedraw ? L"Smart Redraw: ON" : L"Smart Redraw: OFF");
+            break;
+        }
+        case HitAction::SettingLowMemory: {
+            auto s = store_.GetSettings();
+            s.lowMemoryMode = !s.lowMemoryMode;
+            store_.UpdateSettings(s);
+            ShowToast(s.lowMemoryMode ? L"Low Memory: ON" : L"Low Memory: OFF");
+            break;
+        }
+        case HitAction::SettingEntranceAnim: {
+            auto s = store_.GetSettings();
+            s.entranceAnimation = !s.entranceAnimation;
+            store_.UpdateSettings(s);
+            ShowToast(s.entranceAnimation ? L"Entrance Anim: ON" : L"Entrance Anim: OFF");
+            break;
+        }
+        case HitAction::SettingExitAnim: {
+            auto s = store_.GetSettings();
+            s.exitAnimation = !s.exitAnimation;
+            store_.UpdateSettings(s);
+            ShowToast(s.exitAnimation ? L"Exit Anim: ON" : L"Exit Anim: OFF");
+            break;
+        }
+        case HitAction::SettingPulseMusic: {
+            auto s = store_.GetSettings();
+            s.pulseToMusic = !s.pulseToMusic;
+            store_.UpdateSettings(s);
+            ShowToast(s.pulseToMusic ? L"Music Pulse: ON" : L"Music Pulse: OFF");
+            break;
+        }
+        case HitAction::SettingVolumeViz: {
+            auto s = store_.GetSettings();
+            s.volumeVisualization = !s.volumeVisualization;
+            store_.UpdateSettings(s);
+            ShowToast(s.volumeVisualization ? L"Volume Viz: ON" : L"Volume Viz: OFF");
+            break;
+        }
+        case HitAction::SettingNotifications: {
+            auto s = store_.GetSettings();
+            s.enableNotifications = !s.enableNotifications;
+            store_.UpdateSettings(s);
+            ShowToast(s.enableNotifications ? L"Notifications: ON" : L"Notifications: OFF");
+            break;
+        }
+        case HitAction::SettingNotifFilters: {
+            auto s = store_.GetSettings();
+            s.notifAppFilters = !s.notifAppFilters;
+            store_.UpdateSettings(s);
+            ShowToast(s.notifAppFilters ? L"App Filters: ON" : L"App Filters: OFF");
+            break;
+        }
+        case HitAction::SettingQuickReply: {
+            auto s = store_.GetSettings();
+            s.quickReplyEnabled = !s.quickReplyEnabled;
+            store_.UpdateSettings(s);
+            ShowToast(s.quickReplyEnabled ? L"Quick Reply: ON" : L"Quick Reply: OFF");
+            break;
+        }
+        case HitAction::SettingNotifGrouping: {
+            auto s = store_.GetSettings();
+            s.notifGrouping = !s.notifGrouping;
+            store_.UpdateSettings(s);
+            ShowToast(s.notifGrouping ? L"Notif Grouping: ON" : L"Notif Grouping: OFF");
+            break;
+        }
+        case HitAction::SettingNotifBadge: {
+            auto s = store_.GetSettings();
+            s.notifBadge = !s.notifBadge;
+            store_.UpdateSettings(s);
+            ShowToast(s.notifBadge ? L"Notif Badge: ON" : L"Notif Badge: OFF");
+            break;
+        }
+        case HitAction::SettingNotifPreview: {
+            auto s = store_.GetSettings();
+            s.notifPreview = !s.notifPreview;
+            store_.UpdateSettings(s);
+            ShowToast(s.notifPreview ? L"Notif Preview: ON" : L"Notif Preview: OFF");
+            break;
+        }
+        case HitAction::SettingNotifSound: {
+            auto s = store_.GetSettings();
+            s.notifSound = !s.notifSound;
+            store_.UpdateSettings(s);
+            ShowToast(s.notifSound ? L"Notif Sound: ON" : L"Notif Sound: OFF");
+            break;
+        }
+        case HitAction::SettingVolumeSliderPill: {
+            auto s = store_.GetSettings();
+            s.volumeSliderInPill = !s.volumeSliderInPill;
+            store_.UpdateSettings(s);
+            ShowToast(s.volumeSliderInPill ? L"Vol Slider: ON" : L"Vol Slider: OFF");
+            break;
+        }
+        case HitAction::SettingAcrylic: {
+            auto s = store_.GetSettings();
+            s.enableAcrylic = !s.enableAcrylic;
+            store_.UpdateSettings(s);
+            ShowToast(s.enableAcrylic ? L"Acrylic: ON" : L"Acrylic: OFF");
+            break;
+        }
+        case HitAction::SettingDesktopIcons: {
+            auto s = store_.GetSettings();
+            s.showDesktopIcons = !s.showDesktopIcons;
+            store_.UpdateSettings(s);
+            ShowToast(s.showDesktopIcons ? L"Desktop Icons: ON" : L"Desktop Icons: OFF");
+            break;
+        }
+        case HitAction::ShelfDragOut:
+            {
+                auto sh = store_.GetShelf();
+                if (static_cast<size_t>(hz.payload) < sh.size()) {
+                    std::wstring msg = store_.CopyShelfItem(hwnd_, static_cast<size_t>(hz.payload));
+                    ShowToast(L"Drag out: " + sh[static_cast<size_t>(hz.payload)].name);
+                }
+            }
+            break;
+        default: break;
+    }
+}
+
+LRESULT CALLBACK PulseIslandApp::WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    PulseIslandApp* app = nullptr;
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        app = static_cast<PulseIslandApp*>(cs->lpCreateParams);
+        app->hwnd_ = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
+    } else {
+        app = reinterpret_cast<PulseIslandApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    return app ? app->WndProc(hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msgTaskbarCreated_ != 0 && msg == msgTaskbarCreated_) {
+        trayAdded_ = false;
+        InitTrayIcon();
+        return 0;
+    }
+    switch (msg) {
+        case WM_TIMER:
+            if (wp == TIMER_IDLE) weather_.Refresh(false);
+            if (wp == TIMER_FG) {
+                bool activeNow = (store_.GetSettings().posMode == 0) && CheckBrowserDodgeActive();
+                if (std::fabs(ComputeTargetDodgeDip() - dodgeSpring_.target) > 1.0f || activeNow != browserTucked_) {
+                    EnsureFastTimer();
+                    Tick();
+                }
+                return 0;
+            }
+            if (wp == TIMER_ANIM || wp == TIMER_IDLE) Tick();
+            return 0;
+
+        case WM_HOTKEY: {
+            if (wp == HOTKEY_TOGGLE) {
+                SetExpanded(!expanded_);
+                Tick();
+            } else if (wp == HOTKEY_MIC_MUTE) {
+                bool muted = media_.ToggleMicMute();
+                micToast_ = 1.8f;
+                ShowToast(muted ? L"Microphone Muted" : L"Microphone Live");
+                Tick();
+            } else if (wp == HOTKEY_DESKTOP_ICONS) {
+                auto s = store_.GetSettings();
+                s.showDesktopIcons = !s.showDesktopIcons;
+                store_.UpdateSettings(s);
+                // Toggle desktop icons visibility
+                HWND progman = FindWindowW(L"Progman", nullptr);
+                if (progman) {
+                    SendMessageW(progman, 0x052C, s.showDesktopIcons ? 1 : 0, 0);
+                }
+                ShowToast(s.showDesktopIcons ? L"Desktop Icons: ON" : L"Desktop Icons: OFF");
+                Tick();
+            }
+            return 0;
+        }
+
+        case WM_CLIPBOARDUPDATE:
+            store_.OnClipboardChanged(hwnd_);
+            return 0;
+
+        case WM_LBUTTONDOWN: {
+            float x = static_cast<float>(GET_X_LPARAM(lp)) / dpiScale_;
+            float y = static_cast<float>(GET_Y_LPARAM(lp)) / dpiScale_;
+            auto hz = renderer_.HitTest(x, y);
+            if (hz.action != HitAction::None) {
+                pressSpring_.val = 0.85f;
+                pressSpring_.target = 0.0f;
+                EnsureFastTimer();
+            }
+            if (editMode_ != 0 && hz.action != HitAction::EditTodoStart && hz.action != HitAction::EditNoteStart &&
+                hz.action != HitAction::PasteNoteFromClip) {
+                ExitEditMode(true);
+            }
+            if (hz.action == HitAction::VolumeBar || hz.action == HitAction::MediaSeek) {
+                draggingAction_ = hz.action;
+                draggingRect_ = hz.rect;
+                SetCapture(hwnd_);
+                ApplyScrub(hz.action, hz.rect, x);
+                Tick();
+            } else if (hz.action == HitAction::ShelfStartDrag) {
+                draggingAction_ = HitAction::ShelfStartDrag;
+                draggingPayload_ = hz.payload;
+                dragStartPx_ = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                shelfDragTriggered_ = false;
+                SetCapture(hwnd_);
+            } else if (hz.action == HitAction::ToggleExpand && !expanded_ &&
+                       store_.GetSettings().posMode == 0 && CheckBrowserDodgeActive()) {
+                draggingIsland_ = true;
+                islandDragMoved_ = false;
+                GetCursorPos(&dragStartScreenPx_);
+                dragStartOffsetDip_ = browserOffsetDip_;
+                SetCapture(hwnd_);
+            } else if (hz.action != HitAction::None) {
+                HandleHit(hz, x);
+                Tick();
+            }
+            return 0;
+        }
+
+        case WM_MOUSEMOVE: {
+            if (draggingIsland_) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                int dx = pt.x - dragStartScreenPx_.x;
+                int dy = pt.y - dragStartScreenPx_.y;
+                if (!islandDragMoved_ && (std::abs(dx) > 5 || std::abs(dy) > 5)) {
+                    islandDragMoved_ = true;
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+                }
+                if (islandDragMoved_) {
+                    float monDipW = static_cast<float>(monRight_ - monLeft_) / dpiScale_;
+                    float halfW = std::max(110.0f, collapsedWSpring_.val * 0.5f);
+                    float maxTravel = std::max(0.0f, monDipW * 0.5f - halfW - 10.0f);
+                    browserOffsetDip_ = std::clamp(dragStartOffsetDip_ + static_cast<float>(dx) / dpiScale_,
+                                                   -maxTravel, maxTravel);
+                    dodgeSpring_.Snap(browserOffsetDip_);
+                    Tick();
+                }
+            } else if (draggingAction_ == HitAction::VolumeBar || draggingAction_ == HitAction::MediaSeek) {
+                float x = static_cast<float>(GET_X_LPARAM(lp)) / dpiScale_;
+                ApplyScrub(draggingAction_, draggingRect_, x);
+                Tick();
+            } else if (draggingAction_ == HitAction::ShelfStartDrag && !shelfDragTriggered_) {
+                int dx = GET_X_LPARAM(lp) - dragStartPx_.x;
+                int dy = GET_Y_LPARAM(lp) - dragStartPx_.y;
+                if (dx * dx + dy * dy > 36) {
+                    shelfDragTriggered_ = true;
+                    ReleaseCapture();
+                    draggingAction_ = HitAction::None;
+                    auto sh = store_.GetShelf();
+                    if (static_cast<size_t>(draggingPayload_) < sh.size()) {
+                        WorkspaceStore::StartShelfFileDrag(sh[draggingPayload_].path);
+                    }
+                }
+            } else if (!fastTimerActive_) {
+                EnsureFastTimer();
+                Tick();
+            }
+            return 0;
+        }
+
+        case WM_LBUTTONUP: {
+            pressSpring_.target = 0.0f;
+            if (draggingIsland_) {
+                bool wasDragged = islandDragMoved_;
+                draggingIsland_ = false;
+                islandDragMoved_ = false;
+                ReleaseCapture();
+                SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+                if (!wasDragged && !expanded_) {
+                    SetExpanded(true);
+                    Tick();
+                }
+            }
+            if (draggingAction_ != HitAction::None) {
+                ReleaseCapture();
+                draggingAction_ = HitAction::None;
+            }
+            EnsureFastTimer();
+            return 0;
+        }
+
+        case WM_CAPTURECHANGED: {
+            if (draggingIsland_) {
+                draggingIsland_ = false;
+                islandDragMoved_ = false;
+                SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+            }
+            if (draggingAction_ != HitAction::None) {
+                draggingAction_ = HitAction::None;
+            }
+            return 0;
+        }
+
+        case WM_MBUTTONDOWN:
+            if (!expanded_) {
+                media_.PlayPause();
+                EnsureFastTimer();
+                Tick();
+            }
+            return 0;
+
+        case WM_RBUTTONUP:
+            ShowTrayMenu();
+            return 0;
+
+        case WM_MOUSEWHEEL: {
+            short delta = GET_WHEEL_DELTA_WPARAM(wp);
+            WORD keys = GET_KEYSTATE_WPARAM(wp);
+            if (!expanded_) {
+                if (keys & MK_SHIFT) {
+                    brightnessPct_ = brightness_.Adjust(delta > 0 ? 5 : -5, activeMonitor_);
+                    brightnessToast_ = 1.8f;
+                } else if (keys & MK_CONTROL) {
+                    if (delta > 0) media_.Next();
+                    else media_.Previous();
+                } else {
+                    float step = 0.04f * (static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA));
+                    media_.AdjustMasterVolume(step);
+                    volumeToast_ = 1.8f;
+                }
+                EnsureFastTimer();
+            } else {
+                int next = static_cast<int>(activeTab_) + (delta < 0 ? 1 : -1);
+                if (next < 0) next = static_cast<int>(IslandTab::Count) - 1;
+                if (next >= static_cast<int>(IslandTab::Count)) next = 0;
+                SwitchTab(static_cast<IslandTab>(next));
+            }
+            Tick();
+            return 0;
+        }
+
+        case WM_MOUSEHWHEEL: {
+            short delta = GET_WHEEL_DELTA_WPARAM(wp);
+            if (!expanded_) {
+                if (delta > 0) media_.Next();
+                else media_.Previous();
+                EnsureFastTimer();
+                Tick();
+            }
+            return 0;
+        }
+
+        case WM_CHAR:
+            if (editMode_ != 0) {
+                wchar_t ch = static_cast<wchar_t>(wp);
+                if (ch == L'\r') {
+                    ExitEditMode(true);
+                    Tick();
+                } else if (ch == 0x16) { // Ctrl+V
+                    auto clips = store_.GetClipboardHistory();
+                    if (!clips.empty()) {
+                        editBuffer_ += clips[0].text;
+                        if (editBuffer_.size() > 300) editBuffer_.resize(300);
+                        Tick();
+                    }
+                } else if (ch == L'\b') {
+                    if (!editBuffer_.empty()) editBuffer_.pop_back();
+                    Tick();
+                } else if (ch >= 0x20 && editBuffer_.size() < 280) {
+                    editBuffer_ += ch;
+                    Tick();
+                }
+                return 0;
+            }
+            break;
+
+        case WM_KEYDOWN:
+            if (editMode_ != 0) {
+                if (wp == VK_ESCAPE) {
+                    ExitEditMode(false);
+                    Tick();
+                }
+                return 0;
+            }
+            if (wp == VK_ESCAPE && expanded_) SetExpanded(false);
+            else if (wp == VK_LEFT && expanded_) {
+                int prev = static_cast<int>(activeTab_) - 1;
+                if (prev < 0) prev = static_cast<int>(IslandTab::Count) - 1;
+                SwitchTab(static_cast<IslandTab>(prev));
+            } else if (wp == VK_RIGHT && expanded_) {
+                SwitchTab(static_cast<IslandTab>((static_cast<int>(activeTab_) + 1) % static_cast<int>(IslandTab::Count)));
+            }
+            return 0;
+
+        case WM_WALLPAPER_ACCENT:
+            if (lp == 1) {
+                wallpaperAccent_ = D2D1::ColorF(
+                    ((wp >> 16) & 0xFF) / 255.0f,
+                    ((wp >> 8) & 0xFF) / 255.0f,
+                    (wp & 0xFF) / 255.0f,
+                    1.0f);
+                hasWallpaperAccent_ = true;
+                Tick();
+            }
+            return 0;
+
+        case WM_SETTINGCHANGE:
+            if (wp == SPI_SETDESKWALLPAPER) RefreshWallpaperAccentAsync();
+            return 0;
+
+        case WM_DPICHANGED:
+        case WM_DISPLAYCHANGE:
+            PositionWindowOnMonitor(store_.GetSettings().monitorIndex);
+            renderer_.ResizeDpi(dpiScale_);
+            Tick();
+            return 0;
+
+        case WM_TRAYICON:
+            if (lp == WM_LBUTTONDBLCLK) SetExpanded(!expanded_);
+            else if (lp == WM_RBUTTONUP) ShowTrayMenu();
+            return 0;
+
+        case WM_COMMAND:
+            switch (LOWORD(wp)) {
+                case CMD_TRAY_OPEN: SetExpanded(!expanded_); break;
+                case CMD_TRAY_THEME: {
+                    auto s = store_.GetSettings();
+                    s.themeIndex = (s.themeIndex + 1) % 5;
+                    store_.UpdateSettings(s);
+                    Tick();
+                    break;
+                }
+                case CMD_TRAY_SHAPE: {
+                    auto s = store_.GetSettings();
+                    s.dockedNotch = !s.dockedNotch;
+                    store_.UpdateSettings(s);
+                    Tick();
+                    break;
+                }
+                case CMD_TRAY_POS: {
+                    auto s = store_.GetSettings();
+                    s.posMode = (s.posMode + 1) % 3;
+                    store_.UpdateSettings(s);
+                    EnsureFastTimer();
+                    Tick();
+                    break;
+                }
+                case CMD_TRAY_MIC: {
+                    bool muted = media_.ToggleMicMute();
+                    micToast_ = 1.8f;
+                    ShowToast(muted ? L"Microphone Muted" : L"Microphone Live");
+                    Tick();
+                    break;
+                }
+                case CMD_TRAY_AUTOSTART: {
+                    auto s = store_.GetSettings();
+                    s.launchAtLogin = !s.launchAtLogin;
+                    store_.UpdateSettings(s);
+                    SyncAutostartRegistry(s.launchAtLogin);
+                    break;
+                }
+                case CMD_TRAY_QUIT:
+                    DestroyWindow(hwnd_);
+                    break;
+            }
+            return 0;
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
