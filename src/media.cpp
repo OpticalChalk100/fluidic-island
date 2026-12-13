@@ -250,7 +250,8 @@ ComPtr<IInspectable> AcquireGsmtcManager() {
     return mgr;
 }
 
-ComPtr<IInspectable> GetCurrentSession(IInspectable* mgr) {
+ComPtr<IInspectable> GetCurrentSession(IInspectable* mgr, bool* outLostMgr = nullptr) {
+    if (outLostMgr) *outLostMgr = false;
     if (!mgr) return {};
     ComPtr<IInspectable> defSess;
     using GetCurFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
@@ -259,7 +260,14 @@ ComPtr<IInspectable> GetCurrentSession(IInspectable* mgr) {
     // Prefer an actively playing session (and music apps over paused browser tabs)
     ComPtr<IInspectable> list;
     using GetSessFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
-    if (FAILED(VtblFn<GetSessFn>(mgr, 7)(mgr, list.Put())) || !list) return defSess;
+    HRESULT hrSess = VtblFn<GetSessFn>(mgr, 7)(mgr, list.Put());
+    if (FAILED(hrSess)) {
+        if (outLostMgr && (hrSess == RPC_E_DISCONNECTED || hrSess == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE))) {
+            *outLostMgr = true;
+        }
+        return defSess;
+    }
+    if (!list) return defSess;
 
     using GetSizeFn = HRESULT(STDMETHODCALLTYPE*)(void*, UINT32*);
     using GetAtFn = HRESULT(STDMETHODCALLTYPE*)(void*, UINT32, IInspectable**);
@@ -561,7 +569,9 @@ void MediaController::WorkerLoop() {
         next.activeOutputId = cachedOutId;
         next.activeOutputName = cachedOutName;
 
-        ComPtr<IInspectable> sess = GetCurrentSession(mgr.Get());
+        bool lostMgr = false;
+        ComPtr<IInspectable> sess = GetCurrentSession(mgr.Get(), &lostMgr);
+        if (lostMgr) mgr.Reset();
         if (sess) {
             next.hasSession = true;
             using GetStrFn = HRESULT(STDMETHODCALLTYPE*)(void*, HSTRING*);

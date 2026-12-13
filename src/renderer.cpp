@@ -291,7 +291,9 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.05f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.08f),
-                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f)
+                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         case 2:
             return {
@@ -314,7 +316,9 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.07f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f),
-                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f)
+                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         case 3:
             return {
@@ -337,7 +341,9 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(0.06f, 0.10f, 0.18f, 0.06f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.85f),
                 D2D1::ColorF(0.06f, 0.10f, 0.18f, 0.07f),
-                D2D1::ColorF(0.06f, 0.10f, 0.18f, 0.14f)
+                D2D1::ColorF(0.06f, 0.10f, 0.18f, 0.14f),
+                D2D1::ColorF(0.08f, 0.62f, 0.34f, 0.95f),
+                D2D1::ColorF(0.46f, 0.24f, 0.82f, 0.95f)
             };
         case 4:
             return {
@@ -360,7 +366,9 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.055f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.15f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.085f),
-                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f)
+                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         case 5: // Cyberpunk
             return {
@@ -375,12 +383,17 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(1.00f, 0.05f, 0.60f, 0.30f),
                 D2D1::ColorF(0.00f, 0.90f, 1.00f, 0.15f),
                 D2D1::ColorF(1.00f, 0.10f, 0.50f, 0.18f),
+                D2D1::ColorF(1.00f, 0.10f, 0.65f, 0.28f),
                 D2D1::ColorF(0.98f, 0.90f, 1.00f, 0.96f),
                 D2D1::ColorF(1.00f, 0.40f, 0.80f, 0.80f),
                 D2D1::ColorF(0.80f, 0.20f, 0.60f, 0.60f),
                 D2D1::ColorF(1.00f, 0.05f, 0.60f, 0.15f),
                 D2D1::ColorF(0.00f, 1.00f, 0.80f, 0.08f),
-                D2D1::ColorF(1.00f, 0.05f, 0.60f, 0.18f)
+                D2D1::ColorF(1.00f, 0.10f, 0.65f, 0.24f),
+                D2D1::ColorF(1.00f, 0.05f, 0.60f, 0.16f),
+                D2D1::ColorF(1.00f, 0.15f, 0.70f, 0.28f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         case 6: // Minimal
             return {
@@ -395,12 +408,17 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(0.35f, 0.35f, 0.40f, 0.20f),
                 D2D1::ColorF(0.50f, 0.50f, 0.55f, 0.15f),
                 D2D1::ColorF(0.60f, 0.60f, 0.65f, 0.10f),
+                D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.16f),
                 D2D1::ColorF(0.95f, 0.95f, 0.96f, 0.98f),
                 D2D1::ColorF(0.80f, 0.80f, 0.82f, 0.80f),
                 D2D1::ColorF(0.65f, 0.65f, 0.68f, 0.55f),
                 D2D1::ColorF(0.45f, 0.45f, 0.50f, 0.18f),
                 D2D1::ColorF(0.15f, 0.15f, 0.18f, 0.08f),
-                D2D1::ColorF(0.40f, 0.40f, 0.45f, 0.20f)
+                D2D1::ColorF(0.70f, 0.70f, 0.75f, 0.20f),
+                D2D1::ColorF(0.40f, 0.40f, 0.45f, 0.16f),
+                D2D1::ColorF(0.55f, 0.55f, 0.60f, 0.26f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         case 7: // Pastel
             return {
@@ -408,19 +426,24 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(0.98f, 0.95f, 0.97f, 0.88f),
                 D2D1::ColorF(0.95f, 0.92f, 0.94f, 0.91f),
                 D2D1::ColorF(0.92f, 0.89f, 0.91f, 0.94f),
-                D2D1::ColorF(0.90f, 0.70f, 0.85f, 1.0f), // Soft pink
+                D2D1::ColorF(0.86f, 0.48f, 0.74f, 1.0f), // Soft pink
                 D2D1::ColorF(0.85f, 0.60f, 0.75f, 0.30f),
                 D2D1::ColorF(0.65f, 0.85f, 0.95f, 0.40f), // Soft blue
                 D2D1::ColorF(0.85f, 0.95f, 0.85f, 0.25f), // Soft green
                 D2D1::ColorF(0.75f, 0.80f, 0.90f, 0.30f),
                 D2D1::ColorF(0.80f, 0.95f, 0.80f, 0.20f),
                 D2D1::ColorF(0.95f, 0.85f, 0.90f, 0.15f),
-                D2D1::ColorF(0.30f, 0.25f, 0.35f, 0.96f),
-                D2D1::ColorF(0.50f, 0.45f, 0.55f, 0.70f),
-                D2D1::ColorF(0.40f, 0.35f, 0.45f, 0.50f),
+                D2D1::ColorF(0.85f, 0.60f, 0.78f, 0.28f),
+                D2D1::ColorF(0.22f, 0.18f, 0.28f, 0.96f),
+                D2D1::ColorF(0.40f, 0.35f, 0.46f, 0.76f),
+                D2D1::ColorF(0.45f, 0.40f, 0.50f, 0.55f),
                 D2D1::ColorF(0.95f, 0.65f, 0.80f, 0.20f),
-                D2D1::ColorF(0.60f, 0.80f, 0.90f, 0.10f),
-                D2D1::ColorF(0.80f, 0.90f, 0.75f, 0.18f)
+                D2D1::ColorF(0.60f, 0.80f, 0.90f, 0.12f),
+                D2D1::ColorF(0.90f, 0.72f, 0.84f, 0.34f),
+                D2D1::ColorF(0.80f, 0.90f, 0.75f, 0.18f),
+                D2D1::ColorF(0.80f, 0.90f, 0.75f, 0.30f),
+                D2D1::ColorF(0.08f, 0.62f, 0.34f, 0.95f),
+                D2D1::ColorF(0.46f, 0.24f, 0.82f, 0.95f)
             };
         case 8: // Neon
             return {
@@ -433,14 +456,19 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(1.00f, 0.00f, 1.00f, 0.50f), // Magenta
                 D2D1::ColorF(1.00f, 0.00f, 1.00f, 0.25f),
                 D2D1::ColorF(0.00f, 1.00f, 1.00f, 0.30f), // Cyan
-                D2D1::ColorF(1.00f, 1.00f, 0.00f, 0.20f), // Yellow
-                D2D1::ColorF(1.00f, 0.40f, 0.00f, 0.15f), // Orange
+                D2D1::ColorF(1.00f, 1.00f, 0.00f, 0.12f),
+                D2D1::ColorF(1.00f, 0.40f, 0.00f, 0.15f),
+                D2D1::ColorF(0.00f, 1.00f, 0.65f, 0.28f),
                 D2D1::ColorF(0.95f, 0.98f, 1.00f, 0.96f),
                 D2D1::ColorF(0.50f, 1.00f, 0.70f, 0.80f),
                 D2D1::ColorF(0.80f, 0.00f, 0.80f, 0.60f),
                 D2D1::ColorF(0.00f, 0.90f, 0.45f, 0.20f),
-                D2D1::ColorF(0.00f, 1.00f, 1.00f, 0.12f),
-                D2D1::ColorF(1.00f, 0.00f, 1.00f, 0.22f)
+                D2D1::ColorF(0.00f, 1.00f, 1.00f, 0.10f),
+                D2D1::ColorF(0.00f, 0.95f, 0.55f, 0.24f),
+                D2D1::ColorF(1.00f, 0.00f, 1.00f, 0.16f),
+                D2D1::ColorF(1.00f, 0.00f, 1.00f, 0.28f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         case 9: // Monochrome
             return {
@@ -453,34 +481,44 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(0.90f, 0.90f, 0.90f, 0.30f),
                 D2D1::ColorF(0.95f, 0.95f, 0.95f, 0.10f),
                 D2D1::ColorF(0.55f, 0.55f, 0.55f, 0.20f),
-                D2D1::ColorF(0.75f, 0.75f, 0.75f, 0.15f),
-                D2D1::ColorF(0.85f, 0.85f, 0.85f, 0.10f),
+                D2D1::ColorF(0.75f, 0.75f, 0.75f, 0.14f),
+                D2D1::ColorF(0.85f, 0.85f, 0.85f, 0.18f),
+                D2D1::ColorF(1.00f, 1.00f, 1.00f, 0.20f),
                 D2D1::ColorF(0.98f, 0.98f, 0.98f, 0.98f),
                 D2D1::ColorF(0.85f, 0.85f, 0.85f, 0.80f),
                 D2D1::ColorF(0.70f, 0.70f, 0.70f, 0.55f),
                 D2D1::ColorF(0.50f, 0.50f, 0.50f, 0.18f),
                 D2D1::ColorF(0.25f, 0.25f, 0.25f, 0.08f),
-                D2D1::ColorF(0.60f, 0.60f, 0.60f, 0.20f)
+                D2D1::ColorF(0.75f, 0.75f, 0.75f, 0.22f),
+                D2D1::ColorF(0.60f, 0.60f, 0.60f, 0.16f),
+                D2D1::ColorF(0.75f, 0.75f, 0.75f, 0.26f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         case 10: // Nature
             return {
-                L"Nature", true, true,
-                D2D1::ColorF(0.15f, 0.20f, 0.12f, 0.88f),
-                D2D1::ColorF(0.10f, 0.16f, 0.08f, 0.91f),
-                D2D1::ColorF(0.08f, 0.12f, 0.05f, 0.94f),
-                D2D1::ColorF(0.30f, 0.65f, 0.35f, 1.0f), // Forest green
+                L"Nature", false, true,
+                D2D1::ColorF(0.10f, 0.16f, 0.10f, 0.88f),
+                D2D1::ColorF(0.08f, 0.13f, 0.07f, 0.91f),
+                D2D1::ColorF(0.06f, 0.10f, 0.05f, 0.94f),
+                D2D1::ColorF(0.36f, 0.78f, 0.42f, 1.0f), // Forest green
                 D2D1::ColorF(0.25f, 0.55f, 0.30f, 0.30f),
-                D2D1::ColorF(0.45f, 0.75f, 0.50f, 0.40f), // Sage
-                D2D1::ColorF(0.85f, 0.75f, 0.45f, 0.25f), // Warm sand
-                D2D1::ColorF(0.25f, 0.50f, 0.35f, 0.30f),
-                D2D1::ColorF(0.55f, 0.70f, 0.40f, 0.20f),
-                D2D1::ColorF(0.70f, 0.85f, 0.55f, 0.15f),
-                D2D1::ColorF(0.20f, 0.35f, 0.15f, 0.96f),
-                D2D1::ColorF(0.40f, 0.60f, 0.35f, 0.70f),
-                D2D1::ColorF(0.30f, 0.50f, 0.25f, 0.50f),
+                D2D1::ColorF(0.45f, 0.80f, 0.52f, 0.45f), // Sage
+                D2D1::ColorF(0.85f, 0.75f, 0.45f, 0.22f), // Warm sand
+                D2D1::ColorF(0.25f, 0.50f, 0.35f, 0.24f),
+                D2D1::ColorF(0.45f, 0.65f, 0.40f, 0.14f),
+                D2D1::ColorF(0.60f, 0.80f, 0.50f, 0.18f),
+                D2D1::ColorF(0.38f, 0.70f, 0.40f, 0.28f),
+                D2D1::ColorF(0.92f, 0.98f, 0.92f, 0.96f),
+                D2D1::ColorF(0.76f, 0.90f, 0.76f, 0.78f),
+                D2D1::ColorF(0.62f, 0.76f, 0.62f, 0.58f),
                 D2D1::ColorF(0.25f, 0.55f, 0.30f, 0.20f),
-                D2D1::ColorF(0.50f, 0.70f, 0.40f, 0.12f),
-                D2D1::ColorF(0.55f, 0.75f, 0.45f, 0.20f)
+                D2D1::ColorF(0.50f, 0.70f, 0.40f, 0.10f),
+                D2D1::ColorF(0.36f, 0.74f, 0.42f, 0.24f),
+                D2D1::ColorF(0.55f, 0.75f, 0.45f, 0.16f),
+                D2D1::ColorF(0.55f, 0.75f, 0.45f, 0.26f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
         default:
             return {
@@ -503,7 +541,9 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.065f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.17f),
                 D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.09f),
-                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.17f)
+                D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.17f),
+                D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f),
+                D2D1::ColorF(0.68f, 0.45f, 1.00f, 0.95f)
             };
     }
 }
@@ -511,150 +551,63 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
 ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
     ThemePalette pal = GetPalette(m.settings.themeIndex);
 
-    // PulseWall theme takes highest priority — always match PulseWall's taskbar theme
+    // PulseWall theme takes highest priority — always match PulseWall's taskbar theme & keep vibrant glass glow
     if (m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
+        auto boostVibrant = [](D2D1_COLOR_F c) {
+            float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+            if (lum < 0.56f) {
+                float lift = std::clamp((0.58f - lum) * 0.85f, 0.20f, 0.48f);
+                c = LerpCol(c, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), lift);
+            }
+            float avg = (c.r + c.g + c.b) / 3.0f;
+            return D2D1::ColorF(
+                std::clamp(avg + (c.r - avg) * 1.18f, 0.0f, 1.0f),
+                std::clamp(avg + (c.g - avg) * 1.18f, 0.0f, 1.0f),
+                std::clamp(avg + (c.b - avg) * 1.18f, 0.0f, 1.0f),
+                c.a);
+        };
+
         if (m.pulseWallStyle == 11) {
-            D2D1_COLOR_F p = m.pulseWallPrim;
-            D2D1_COLOR_F s = m.pulseWallSec;
+            D2D1_COLOR_F p = boostVibrant(m.pulseWallPrim);
+            D2D1_COLOR_F s = boostVibrant(m.pulseWallSec);
             if (!pal.isLight) {
-                pal.bgTop = D2D1::ColorF(p.r * 0.22f, p.g * 0.22f, p.b * 0.26f, pal.bgTop.a);
-                pal.bgBot = D2D1::ColorF(s.r * 0.14f, s.g * 0.16f, s.b * 0.22f, pal.bgBot.a);
+                pal.bgTop = D2D1::ColorF(p.r * 0.46f, p.g * 0.46f, p.b * 0.50f, pal.bgTop.a);
+                pal.bgBot = D2D1::ColorF(s.r * 0.30f, s.g * 0.32f, s.b * 0.36f, pal.bgBot.a);
                 pal.bgMid = LerpCol(pal.bgTop, pal.bgBot, 0.50f);
-                pal.borderTop = WithAlpha(p, 0.84f);
-                pal.borderBot = WithAlpha(s, 0.45f);
+                pal.borderTop = WithAlpha(p, 0.94f);
+                pal.borderBot = WithAlpha(s, 0.66f);
                 pal.accent = p;
-                pal.accentGlow = WithAlpha(p, 0.34f);
-                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(p, 0.10f), 0.52f);
-                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(p, 0.30f), 0.60f);
+                pal.accentGlow = WithAlpha(p, 0.50f);
+                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(p, 0.14f), 0.58f);
+                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(p, 0.36f), 0.65f);
             } else {
                 pal.accent = D2D1::ColorF(p.r * 0.72f, p.g * 0.72f, p.b * 0.72f, 1.0f);
-                pal.accentGlow = WithAlpha(p, 0.24f);
+                pal.accentGlow = WithAlpha(p, 0.32f);
             }
-            return pal;
-        }
-        if (m.pulseWallStyle == 12) {
-            auto liftAccent = [](D2D1_COLOR_F c) {
-                float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
-                if (lum < 0.56f) {
-                    float lift = std::clamp((0.58f - lum) * 0.85f, 0.18f, 0.48f);
-                    return LerpCol(c, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), lift);
-                }
-                return c;
-            };
-            D2D1_COLOR_F p = m.pulseWallPrim;
-            D2D1_COLOR_F s = m.pulseWallSec;
+        } else if (m.pulseWallStyle == 12) {
+            D2D1_COLOR_F p = boostVibrant(m.pulseWallPrim);
+            D2D1_COLOR_F s = boostVibrant(m.pulseWallSec);
             if (!pal.isLight) {
                 D2D1_COLOR_F baseGlassTop{0.055f, 0.075f, 0.115f, pal.bgTop.a};
                 D2D1_COLOR_F baseGlassBot{0.035f, 0.050f, 0.085f, pal.bgBot.a};
-                D2D1_COLOR_F deepTop{p.r * 0.34f, p.g * 0.34f, p.b * 0.36f, pal.bgTop.a};
-                D2D1_COLOR_F deepBot{s.r * 0.17f, s.g * 0.17f, s.b * 0.20f, pal.bgBot.a};
-                pal.bgTop = LerpCol(baseGlassTop, deepTop, 0.76f);
-                pal.bgBot = LerpCol(baseGlassBot, deepBot, 0.76f);
+                D2D1_COLOR_F deepTop{p.r * 0.52f, p.g * 0.52f, p.b * 0.56f, pal.bgTop.a};
+                D2D1_COLOR_F deepBot{s.r * 0.32f, s.g * 0.32f, s.b * 0.36f, pal.bgBot.a};
+                pal.bgTop = LerpCol(baseGlassTop, deepTop, 0.82f);
+                pal.bgBot = LerpCol(baseGlassBot, deepBot, 0.82f);
                 pal.bgMid = LerpCol(pal.bgTop, pal.bgBot, 0.50f);
-                D2D1_COLOR_F rimA = LerpCol(liftAccent(p), D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.24f);
-                D2D1_COLOR_F rimB = LerpCol(liftAccent(s), D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.24f);
-                pal.borderTop = WithAlpha(rimA, 0.88f);
-                pal.borderBot = WithAlpha(rimB, 0.48f);
-                pal.accent = liftAccent(p);
-                pal.accentGlow = WithAlpha(p, 0.36f);
-                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(p, 0.11f), 0.55f);
-                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(rimA, 0.32f), 0.60f);
+                D2D1_COLOR_F rimA = LerpCol(p, D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.16f);
+                D2D1_COLOR_F rimB = LerpCol(s, D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.16f);
+                pal.borderTop = WithAlpha(rimA, 0.94f);
+                pal.borderBot = WithAlpha(rimB, 0.68f);
+                pal.accent = p;
+                pal.accentGlow = WithAlpha(rimA, 0.52f);
+                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(rimA, 0.14f), 0.60f);
+                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(rimA, 0.36f), 0.65f);
             } else {
                 pal.accent = D2D1::ColorF(p.r * 0.70f, p.g * 0.70f, p.b * 0.70f, 1.0f);
-                pal.accentGlow = WithAlpha(p, 0.26f);
+                pal.accentGlow = WithAlpha(p, 0.32f);
             }
-            return pal;
-        }
-        struct PwSpec { D2D1_COLOR_F c0, c1, border, glow; };
-        static const PwSpec kPw[11] = {
-            {{0.03f,0.04f,0.07f,0.88f}, {0.04f,0.05f,0.09f,0.92f}, {0.85f,0.92f,1.00f,0.45f}, {0.50f,0.80f,1.00f,0.32f}}, // 0 Clear Minimal
-            {{0.06f,0.08f,0.13f,0.86f}, {0.09f,0.11f,0.18f,0.90f}, {0.72f,0.86f,1.00f,0.58f}, {0.42f,0.75f,0.98f,0.34f}}, // 1 Floating Glass
-            {{0.04f,0.05f,0.08f,0.93f}, {0.06f,0.08f,0.12f,0.95f}, {0.85f,0.90f,1.00f,0.48f}, {0.55f,0.65f,0.85f,0.30f}}, // 2 Obsidian Matte
-            {{0.03f,0.06f,0.12f,0.89f}, {0.07f,0.05f,0.16f,0.92f}, {0.10f,0.88f,1.00f,0.88f}, {0.48f,0.38f,1.00f,0.42f}}, // 3 Neon Cyan Pulse
-            {{0.04f,0.04f,0.07f,0.88f}, {0.06f,0.05f,0.09f,0.92f}, {1.00f,0.22f,0.55f,0.86f}, {0.15f,0.88f,0.95f,0.40f}}, // 4 RGB Spectrum
-            {{0.08f,0.04f,0.08f,0.90f}, {0.12f,0.07f,0.04f,0.93f}, {1.00f,0.74f,0.12f,0.88f}, {0.96f,0.18f,0.55f,0.40f}}, // 5 Cyberpunk HUD
-            {{0.02f,0.10f,0.12f,0.88f}, {0.08f,0.04f,0.15f,0.92f}, {0.16f,0.95f,0.65f,0.88f}, {0.55f,0.35f,1.00f,0.42f}}, // 6 Aurora Borealis
-            {{0.14f,0.06f,0.12f,0.86f}, {0.09f,0.06f,0.16f,0.90f}, {1.00f,0.48f,0.72f,0.86f}, {0.82f,0.42f,0.98f,0.40f}}, // 7 Sakura Blossom
-            {{0.16f,0.05f,0.12f,0.88f}, {0.06f,0.04f,0.16f,0.92f}, {1.00f,0.44f,0.22f,0.86f}, {0.95f,0.18f,0.65f,0.40f}}, // 8 Synthwave Sunset
-            {{0.12f,0.18f,0.28f,0.82f}, {0.08f,0.14f,0.22f,0.86f}, {0.78f,0.94f,1.00f,0.82f}, {0.42f,0.78f,0.98f,0.36f}}, // 9 Arctic Frost
-            {{0.02f,0.07f,0.05f,0.90f}, {0.03f,0.09f,0.06f,0.93f}, {0.14f,0.96f,0.48f,0.88f}, {0.08f,0.72f,0.52f,0.38f}}  // 10 Emerald Matrix
-        };
-        const auto& pw = kPw[m.pulseWallStyle];
-        if (!pal.isLight) {
-            pal.bgTop = LerpCol(pal.bgTop, pw.c0, 0.85f);
-            pal.bgMid = LerpCol(pal.bgMid, LerpCol(pw.c0, pw.c1, 0.5f), 0.85f);
-            pal.bgBot = LerpCol(pal.bgBot, pw.c1, 0.85f);
-            pal.borderTop = pw.border;
-            pal.borderBot = WithAlpha(pw.glow, 0.45f);
-            pal.accent = D2D1::ColorF(pw.border.r, pw.border.g, pw.border.b, 1.0f);
-            pal.accentGlow = pw.glow;
-            pal.cardBg = LerpCol(pal.cardBg, WithAlpha(pw.border, 0.08f), 0.55f);
-            pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(pw.border, 0.30f), 0.65f);
         } else {
-            pal.accent = D2D1::ColorF(pw.border.r * 0.72f, pw.border.g * 0.72f, pw.border.b * 0.72f, 1.0f);
-            pal.accentGlow = WithAlpha(pw.border, 0.25f);
-            pal.borderTop = LerpCol(pal.borderTop, pw.border, 0.45f);
-        }
-        return pal;
-    }
-
-    // Use the three-layer blended accent colors computed in app.cpp Tick():
-    // adaptiveAccent/adaptiveSecondary already include wallpaper → song → screen blending
-    if (m.settings.wallpaperSync && m.hasWallpaperAccent) {
-        // PulseWall theme takes priority when active
-        if (m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
-            if (m.pulseWallStyle == 11) {
-                D2D1_COLOR_F p = m.pulseWallPrim;
-                D2D1_COLOR_F s = m.pulseWallSec;
-                if (!pal.isLight) {
-                    pal.bgTop = D2D1::ColorF(p.r * 0.22f, p.g * 0.22f, p.b * 0.26f, pal.bgTop.a);
-                    pal.bgBot = D2D1::ColorF(s.r * 0.14f, s.g * 0.16f, s.b * 0.22f, pal.bgBot.a);
-                    pal.bgMid = LerpCol(pal.bgTop, pal.bgBot, 0.50f);
-                    pal.borderTop = WithAlpha(p, 0.84f);
-                    pal.borderBot = WithAlpha(s, 0.45f);
-                    pal.accent = p;
-                    pal.accentGlow = WithAlpha(p, 0.34f);
-                    pal.cardBg = LerpCol(pal.cardBg, WithAlpha(p, 0.10f), 0.52f);
-                    pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(p, 0.30f), 0.60f);
-                } else {
-                    pal.accent = D2D1::ColorF(p.r * 0.72f, p.g * 0.72f, p.b * 0.72f, 1.0f);
-                    pal.accentGlow = WithAlpha(p, 0.24f);
-                }
-                return pal;
-            }
-            if (m.pulseWallStyle == 12) {
-                auto liftAccent = [](D2D1_COLOR_F c) {
-                    float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
-                    if (lum < 0.56f) {
-                        float lift = std::clamp((0.58f - lum) * 0.85f, 0.18f, 0.48f);
-                        return LerpCol(c, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), lift);
-                    }
-                    return c;
-                };
-                D2D1_COLOR_F p = m.pulseWallPrim;
-                D2D1_COLOR_F s = m.pulseWallSec;
-                if (!pal.isLight) {
-                    D2D1_COLOR_F baseGlassTop{0.055f, 0.075f, 0.115f, pal.bgTop.a};
-                    D2D1_COLOR_F baseGlassBot{0.035f, 0.050f, 0.085f, pal.bgBot.a};
-                    D2D1_COLOR_F deepTop{p.r * 0.34f, p.g * 0.34f, p.b * 0.36f, pal.bgTop.a};
-                    D2D1_COLOR_F deepBot{s.r * 0.17f, s.g * 0.17f, s.b * 0.20f, pal.bgBot.a};
-                    pal.bgTop = LerpCol(baseGlassTop, deepTop, 0.76f);
-                    pal.bgBot = LerpCol(baseGlassBot, deepBot, 0.76f);
-                    pal.bgMid = LerpCol(pal.bgTop, pal.bgBot, 0.50f);
-                    D2D1_COLOR_F rimA = LerpCol(liftAccent(p), D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.24f);
-                    D2D1_COLOR_F rimB = LerpCol(liftAccent(s), D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.24f);
-                    pal.borderTop = WithAlpha(rimA, 0.88f);
-                    pal.borderBot = WithAlpha(rimB, 0.48f);
-                    pal.accent = liftAccent(p);
-                    pal.accentGlow = WithAlpha(p, 0.36f);
-                    pal.cardBg = LerpCol(pal.cardBg, WithAlpha(p, 0.11f), 0.55f);
-                    pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(rimA, 0.32f), 0.60f);
-                } else {
-                    pal.accent = D2D1::ColorF(p.r * 0.70f, p.g * 0.70f, p.b * 0.70f, 1.0f);
-                    pal.accentGlow = WithAlpha(p, 0.26f);
-                }
-                return pal;
-            }
             struct PwSpec { D2D1_COLOR_F c0, c1, border, glow; };
             static const PwSpec kPw[11] = {
                 {{0.03f,0.04f,0.07f,0.88f}, {0.04f,0.05f,0.09f,0.92f}, {0.85f,0.92f,1.00f,0.45f}, {0.50f,0.80f,1.00f,0.32f}}, // 0 Clear Minimal
@@ -675,20 +628,37 @@ ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
                 pal.bgMid = LerpCol(pal.bgMid, LerpCol(pw.c0, pw.c1, 0.5f), 0.85f);
                 pal.bgBot = LerpCol(pal.bgBot, pw.c1, 0.85f);
                 pal.borderTop = pw.border;
-                pal.borderBot = WithAlpha(pw.glow, 0.45f);
+                pal.borderBot = WithAlpha(pw.glow, 0.55f);
                 pal.accent = D2D1::ColorF(pw.border.r, pw.border.g, pw.border.b, 1.0f);
-                pal.accentGlow = pw.glow;
-                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(pw.border, 0.08f), 0.55f);
-                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(pw.border, 0.30f), 0.65f);
+                pal.accentGlow = WithAlpha(pw.glow, 0.48f);
+                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(pw.border, 0.10f), 0.55f);
+                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(pw.border, 0.32f), 0.65f);
             } else {
                 pal.accent = D2D1::ColorF(pw.border.r * 0.72f, pw.border.g * 0.72f, pw.border.b * 0.72f, 1.0f);
-                pal.accentGlow = WithAlpha(pw.border, 0.25f);
+                pal.accentGlow = WithAlpha(pw.border, 0.30f);
                 pal.borderTop = LerpCol(pal.borderTop, pw.border, 0.45f);
             }
-            return pal;
         }
+        // Fallback song blend only when PulseWall isn't already publishing live_theme.dat
+        if (!m.liveThemeSynced && m.settings.wallpaperSync && m.songBlend > 0.01f && !pal.isLight) {
+            float k = std::clamp(m.songBlend, 0.0f, 1.0f);
+            D2D1_COLOR_F ac = boostVibrant(m.adaptiveAccent);
+            D2D1_COLOR_F sc = boostVibrant(m.adaptiveSecondary);
+            pal.bgTop = LerpCol(pal.bgTop, D2D1::ColorF(ac.r * 0.52f, ac.g * 0.52f, ac.b * 0.56f, pal.bgTop.a), k);
+            pal.bgBot = LerpCol(pal.bgBot, D2D1::ColorF(sc.r * 0.32f, sc.g * 0.32f, sc.b * 0.36f, pal.bgBot.a), k);
+            pal.bgMid = LerpCol(pal.bgTop, pal.bgBot, 0.50f);
+            pal.accent = LerpCol(pal.accent, ac, k);
+            pal.accentGlow = WithAlpha(pal.accent, 0.52f);
+            pal.borderTop = LerpCol(pal.borderTop, WithAlpha(pal.accent, 0.94f), k);
+            pal.borderBot = LerpCol(pal.borderBot, WithAlpha(sc, 0.68f), k);
+        }
+        return pal;
+    }
 
-        // PulseWall not active — use three-layer blended colors (wallpaper → song → screen)
+    // Use the three-layer blended accent colors computed in app.cpp Tick():
+    // adaptiveAccent/adaptiveSecondary already include wallpaper → song → screen blending
+    if (m.settings.wallpaperSync && m.hasWallpaperAccent) {
+        // Three-layer blended colors (wallpaper → song → screen)
         // Top = adaptiveAccent (song primary), Bottom = adaptiveSecondary (song secondary)
         // This creates a real gradient between song cover colors.
         D2D1_COLOR_F ac = m.adaptiveAccent;
@@ -752,6 +722,8 @@ void IslandRenderer::StepSmoothTheme(const RenderModel& m) {
     smoothPal_.tabActiveBg = LerpCol(smoothPal_.tabActiveBg, target.tabActiveBg, k);
     smoothPal_.pillBtnBg = LerpCol(smoothPal_.pillBtnBg, target.pillBtnBg, k);
     smoothPal_.pillBtnHover = LerpCol(smoothPal_.pillBtnHover, target.pillBtnHover, k);
+    smoothPal_.statusOk = LerpCol(smoothPal_.statusOk, target.statusOk, k);
+    smoothPal_.statusAi = LerpCol(smoothPal_.statusAi, target.statusAi, k);
     smoothAccent_ = LerpCol(smoothAccent_, targetAcc, k);
 
     // Real-time WASAPI spectrum equalizer bars with fast kick attack & musical release
@@ -766,6 +738,9 @@ void IslandRenderer::StepSmoothTheme(const RenderModel& m) {
 }
 
 D2D1_COLOR_F IslandRenderer::EffectiveAccent(const ThemePalette& pal, const RenderModel& m) const {
+    if (m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
+        return pal.accent;
+    }
     if (hasArtAccent_ && m.media.hasSession && m.media.isMusic && m.media.isPlaying) {
         if (pal.isLight) {
             return D2D1::ColorF(artAccent_.r * 0.64f, artAccent_.g * 0.64f, artAccent_.b * 0.64f, 1.0f);
@@ -1243,12 +1218,14 @@ void IslandRenderer::Render(const RenderModel& m) {
 
             ComPtr<ID2D1PathGeometry> bodyGeo, rimGeo;
             BuildNotchGeometry(box, earR, botR, false, rimGeo);
-            // Outer neon bloom halo on hover
-            if (hb > 0.02f && rimGeo) {
-                brush_->SetColor(WithAlpha(accent, 0.16f * hb));
-                dc_->DrawGeometry(rimGeo.Get(), brush_.Get(), 9.0f);
-                brush_->SetColor(WithAlpha(accent, 0.32f * hb));
-                dc_->DrawGeometry(rimGeo.Get(), brush_.Get(), 4.6f);
+            // Continuous luminous neon rim halo at rest, boosted further by hover or music beats
+            float beatGlow = (m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
+            float auraK = 0.22f + beatGlow * 0.30f + hb * 0.45f;
+            if (rimGeo) {
+                brush_->SetColor(WithAlpha(accent, (pal.isLight ? 0.10f : 0.16f) * auraK));
+                dc_->DrawGeometry(rimGeo.Get(), brush_.Get(), 7.0f + hb * 2.0f);
+                brush_->SetColor(WithAlpha(accent, (pal.isLight ? 0.18f : 0.30f) * auraK));
+                dc_->DrawGeometry(rimGeo.Get(), brush_.Get(), 3.6f + hb * 1.0f);
             }
 
             if (BuildNotchGeometry(box, earR, botR, true, bodyGeo)) {
@@ -1257,7 +1234,7 @@ void IslandRenderer::Render(const RenderModel& m) {
                     dc_->PushLayer(D2D1::LayerParameters(clipBounds, bodyGeo.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), clipLayer_.Get());
                     FillLinearGradientGeometry(bodyGeo.Get(), box, pal.bgTop, pal.bgMid, pal.bgBot);
 
-                    if (m.settings.themeIndex == 2) {
+                    if (m.settings.themeIndex == 2 && !m.hasPulseWallTheme) {
                         D2D1_GRADIENT_STOP cStops[2] = {{0.0f, D2D1::ColorF(0.98f, 0.42f, 0.72f, 0.16f)}, {1.0f, D2D1::ColorF(0.32f, 0.80f, 1.00f, 0.0f)}};
                         ComPtr<ID2D1GradientStopCollection> cc;
                         if (SUCCEEDED(dc_->CreateGradientStopCollection(cStops, 2, cc.Put()))) {
@@ -1268,14 +1245,11 @@ void IslandRenderer::Render(const RenderModel& m) {
                         }
                     }
 
-                    bool useArtGlow = m.media.hasSession && m.media.isMusic && hasArtAccent_ && m.media.isPlaying;
-                    float beatBoost = useArtGlow ? (std::clamp(m.media.beatEnergy, 0.0f, 1.0f) * (pal.isLight ? 0.08f : 0.16f)) : 0.0f;
-                    D2D1_COLOR_F glowCol = useArtGlow ? WithAlpha(artAccent_, (pal.isLight ? 0.16f : 0.32f) + beatBoost)
-                        : ((m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12)
-                            ? pal.accentGlow
-                            : ((m.settings.wallpaperSync && m.hasWallpaperAccent)
-                                ? WithAlpha(m.wallpaperAccent, pal.isLight ? 0.12f : 0.20f)
-                                : pal.accentGlow));
+                    bool useLocalArt = !m.liveThemeSynced && m.media.hasSession && m.media.isMusic && hasArtAccent_ && m.media.isPlaying;
+                    float baseGlowAlpha = std::max(pal.accentGlow.a, pal.isLight ? 0.20f : 0.44f);
+                    float beatBoost = beatGlow * (pal.isLight ? 0.10f : 0.22f);
+                    D2D1_COLOR_F glowBase = useLocalArt ? artAccent_ : accent;
+                    D2D1_COLOR_F glowCol = WithAlpha(glowBase, std::min(0.75f, baseGlowAlpha + beatBoost));
                     D2D1_GRADIENT_STOP gStops[2] = {{0.0f, glowCol}, {1.0f, WithAlpha(glowCol, 0.0f)}};
                     ComPtr<ID2D1GradientStopCollection> gc;
                     if (SUCCEEDED(dc_->CreateGradientStopCollection(gStops, 2, gc.Put()))) {
@@ -1340,10 +1314,10 @@ void IslandRenderer::Render(const RenderModel& m) {
                 FillRoundRect({box.left - 1, box.top, box.right + 1, box.bottom + 2 * shFade}, radius + 1, D2D1::ColorF(0, 0, 0, (pal.isLight ? 0.20f : 0.34f) * shFade));
             }
 
-            if (hb > 0.02f) {
-                StrokeRoundRect(box, radius, WithAlpha(accent, 0.16f * hb), 9.0f);
-                StrokeRoundRect(box, radius, WithAlpha(accent, 0.32f * hb), 4.6f);
-            }
+            float beatGlow = (m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
+            float auraK = 0.22f + beatGlow * 0.30f + hb * 0.45f;
+            StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.10f : 0.16f) * auraK), 7.0f + hb * 2.0f);
+            StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.18f : 0.30f) * auraK), 3.6f + hb * 1.0f);
 
             ComPtr<ID2D1RoundedRectangleGeometry> pillGeo;
             if (SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(D2D1::RoundedRect(box, radius, radius), pillGeo.Put()))) {
@@ -1351,14 +1325,11 @@ void IslandRenderer::Render(const RenderModel& m) {
                     dc_->PushLayer(D2D1::LayerParameters(box, pillGeo.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), clipLayer_.Get());
                     FillLinearGradientGeometry(pillGeo.Get(), box, pal.bgTop, pal.bgMid, pal.bgBot);
 
-                    bool useArtGlow = m.media.hasSession && m.media.isMusic && hasArtAccent_ && m.media.isPlaying;
-                    float beatBoost = useArtGlow ? (std::clamp(m.media.beatEnergy, 0.0f, 1.0f) * (pal.isLight ? 0.08f : 0.16f)) : 0.0f;
-                    D2D1_COLOR_F glowCol = useArtGlow ? WithAlpha(artAccent_, (pal.isLight ? 0.16f : 0.32f) + beatBoost)
-                        : ((m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12)
-                            ? pal.accentGlow
-                            : ((m.settings.wallpaperSync && m.hasWallpaperAccent)
-                                ? WithAlpha(m.wallpaperAccent, pal.isLight ? 0.12f : 0.20f)
-                                : pal.accentGlow));
+                    bool useLocalArt = !m.liveThemeSynced && m.media.hasSession && m.media.isMusic && hasArtAccent_ && m.media.isPlaying;
+                    float baseGlowAlpha = std::max(pal.accentGlow.a, pal.isLight ? 0.20f : 0.44f);
+                    float beatBoost = beatGlow * (pal.isLight ? 0.10f : 0.22f);
+                    D2D1_COLOR_F glowBase = useLocalArt ? artAccent_ : accent;
+                    D2D1_COLOR_F glowCol = WithAlpha(glowBase, std::min(0.75f, baseGlowAlpha + beatBoost));
                     D2D1_GRADIENT_STOP gStops[2] = {{0.0f, glowCol}, {1.0f, WithAlpha(glowCol, 0.0f)}};
                     ComPtr<ID2D1GradientStopCollection> gc;
                     if (SUCCEEDED(dc_->CreateGradientStopCollection(gStops, 2, gc.Put()))) {
@@ -1517,10 +1488,10 @@ void IslandRenderer::DrawTuckedSliver(const RenderModel& m, const D2D1_RECT_F& p
     }
 
     if (m.media.micActive) {
-        brush_->SetColor(D2D1::ColorF(0.26f, 0.90f, 0.56f, 0.95f));
+        brush_->SetColor(smoothPal_.statusOk);
         dc_->FillEllipse(D2D1::Ellipse({pill.left + 8.5f, cy}, 1.8f, 1.8f), brush_.Get());
     } else if (m.stats.ai.antigravityRunning) {
-        brush_->SetColor(D2D1::ColorF(0.68f, 0.45f, 1.0f, 0.95f));
+        brush_->SetColor(smoothPal_.statusAi);
         dc_->FillEllipse(D2D1::Ellipse({pill.left + 8.5f, cy}, 1.8f, 1.8f), brush_.Get());
     }
 }
@@ -1533,7 +1504,7 @@ void IslandRenderer::DrawStrip(const RenderModel& m, const D2D1_RECT_F& pill) {
     int h12 = st.wHour % 12;
     if (h12 == 0) h12 = 12;
     wchar_t buf[96];
-    swprintf_s(buf, L"%d:%02d %s  ·  CPU %.0f%%  ·  RAM %.0f%%  ·  ↓%s",
+    swprintf_s(buf, L"%d:%02d %s  |  CPU %.0f%%  |  RAM %.0f%%  |  ↓%s",
                h12, st.wMinute, (st.wHour >= 12) ? L"PM" : L"AM",
                m.stats.cpuPercent, m.stats.ramPercent, FmtNet(m.stats.netDownKBps).c_str());
     DrawTextStr(buf, fmtMicro_, pill, pal.textSecondary);
@@ -1554,14 +1525,15 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
 
     // Micro-pill mode: ultra-compact pill showing only essential info
     if (m.settings.compactPill) {
-        DrawTextStr(clockBuf, fmtCenterBold_, {pill.left + 10, pill.top + 4, pill.right - 80, pill.bottom}, pal.textPrimary);
-
-        if (m.media.hasSession && m.media.isPlaying) {
-            if (albumArt_) {
-                float artSide = m.settings.compactPill ? 16.0f : 20.0f;
-                D2D1_RECT_F artR{pill.left + 13, cy - artSide * 0.5f, pill.left + 13 + artSide, cy + artSide * 0.5f};
-                DrawRoundedBitmap(albumArt_.Get(), artR, 4.0f);
-            }
+        bool hasArt = (m.media.hasSession && m.media.isPlaying && albumArt_);
+        if (hasArt) {
+            float artSide = 16.0f;
+            D2D1_RECT_F artR{pill.left + 12, cy - artSide * 0.5f, pill.left + 12 + artSide, cy + artSide * 0.5f};
+            DrawRoundedBitmap(albumArt_.Get(), artR, 4.0f);
+            AddHit(artR, HitAction::MediaPlayPause, 0);
+            DrawTextStr(clockBuf, fmtCenterBold_, {artR.right + 6, pill.top + 4, pill.right - 12, pill.bottom}, pal.textPrimary);
+        } else {
+            DrawTextStr(clockBuf, fmtCenterBold_, {pill.left + 10, pill.top + 4, pill.right - 10, pill.bottom}, pal.textPrimary);
         }
         return;
     }
@@ -2275,15 +2247,28 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
         listArea.left = qrCard.right + 10.0f;
     }
 
-    if (m.shelf.empty()) {
-        DrawTextStr(m.phoneShareActive ? L"Scan QR on phone Wi-Fi to send files or text" : L"Shelf is empty — drop files or screenshots here",
+    std::vector<size_t> visibleIdx;
+    visibleIdx.reserve(4);
+    for (size_t i = 0; i < m.shelf.size(); i++) {
+        int ft = m.settings.shelfFilterType;
+        if (ft == 1 && !m.shelf[i].isImage) continue;
+        if (ft == 2 && m.shelf[i].isImage) continue;
+        visibleIdx.push_back(i);
+        if (visibleIdx.size() >= 4) break;
+    }
+
+    if (visibleIdx.empty()) {
+        DrawTextStr(m.shelf.empty()
+                        ? (m.phoneShareActive ? L"Scan QR on phone Wi-Fi to send files or text"
+                                              : L"Shelf is empty — drop files or screenshots here")
+                        : (m.settings.shelfFilterType == 1 ? L"No images in Shelf" : L"No files in Shelf"),
                     fmtCenter_, listArea, pal.textMuted);
         return;
     }
 
-    size_t maxItems = std::min<size_t>(m.shelf.size(), 4);
-    for (size_t i = 0; i < maxItems; i++) {
-        float y = listArea.top + static_cast<float>(i) * 38.0f;
+    for (size_t rowIdx = 0; rowIdx < visibleIdx.size(); rowIdx++) {
+        size_t i = visibleIdx[rowIdx];
+        float y = listArea.top + static_cast<float>(rowIdx) * 38.0f;
         D2D1_RECT_F row{listArea.left, y, listArea.right, y + 32.0f};
         DrawGlassCard(row, 10.0f, pal, IsHovered(row, m.mousePos));
         bool isImg = m.shelf[i].isImage;
@@ -2424,7 +2409,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
     bool blink = (static_cast<int>(m.animTimeSec * 2.0) % 2) == 0;
 
     // Left: To-Do List + inline type + clipboard add
-    D2D1_RECT_F left{body.left, body.top, body.left + leftW, body.bottom - 46};
+    D2D1_RECT_F left{body.left, body.top, body.left + leftW, body.bottom - 50};
     DrawGlassCard(left, 14.0f, pal);
     DrawTextStr(L"To-Dos", fmtBody_, {left.left + 12, left.top + 6, left.left + 84, left.top + 28}, accent);
 
@@ -2468,7 +2453,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
     }
 
     // Right: Editable Scratchpad
-    D2D1_RECT_F right{left.right + 10, body.top, body.right, body.bottom - 46};
+    D2D1_RECT_F right{left.right + 10, body.top, body.right, body.bottom - 50};
     DrawGlassCard(right, 14.0f, pal);
     if (m.editMode == 2) StrokeRoundRect(right, 14.0f, accent, 1.2f);
     DrawTextStr(L"Scratchpad", fmtBody_, {right.left + 12, right.top + 6, right.left + 110, right.top + 28}, accent);
@@ -2483,18 +2468,15 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
                 (m.editMode == 2) ? pal.textPrimary : pal.textSecondary);
     AddHit(noteBox, HitAction::EditNoteStart, 0);
 
-    // Bottom Settings strip with hover hint — wraps into multiple rows
-    D2D1_RECT_F bar{body.left, body.bottom - 80, body.right, body.bottom};
+    // Bottom Settings strip with hover hint — 2 compact rows cleanly below the cards
     const wchar_t* hoverHint = nullptr;
     float gap = 4.0f;
-    float btnW = 64.0f;
+    float btnW = 60.0f;
     float btnH = 20.0f;
-    int maxPerRow = static_cast<int>((bar.right - bar.left + gap) / (btnW + gap));
-    int rowH = 22;
-    int rows = 4;
-    float totalH = rows * rowH + 8;
-    bar.top = body.bottom - totalH;
-    bar.bottom = body.bottom;
+    float rowH = 22.0f;
+    int rows = 2;
+    D2D1_RECT_F bar{body.left, body.bottom - 45.0f, body.right, body.bottom};
+    int maxPerRow = std::max(1, static_cast<int>((bar.right - bar.left + gap) / (btnW + gap)));
 
     struct SetDef {
         const wchar_t* lbl;
@@ -2508,40 +2490,27 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
     std::vector<SetDef> sets;
     sets.push_back({kThemes[std::clamp(m.settings.themeIndex, 0, 10)], true, HitAction::SettingTheme, L"Theme: Cycle 11 themes"});
     sets.push_back({m.settings.dockedNotch ? L"Notch" : L"Pill", m.settings.dockedNotch, HitAction::SettingShape, L"Notch vs Pill"});
-    sets.push_back({kFsModes[std::clamp(m.settings.fsMode, 0, 2)], m.settings.fsMode != 2, HitAction::SettingFsMode, L"Fullscreen mode"});
-    sets.push_back({m.settings.autoExpandOnHover ? L"Hover" : L"Click", m.settings.autoExpandOnHover, HitAction::SettingHover, L"Open mode"});
-    sets.push_back({m.settings.compactPill ? L"Slim" : L"Std", m.settings.compactPill, HitAction::SettingCompact, L"Compact pill"});
-    sets.push_back({kPosModes[std::clamp(m.settings.posMode, 0, 6)], m.settings.posMode != 1, HitAction::SettingPosMode, L"Position"});
-    sets.push_back({m.settings.wallpaperSync ? L"WallSync" : L"FixedCol", m.settings.wallpaperSync, HitAction::SettingWallSync, L"Wallpaper sync"});
-    sets.push_back({m.settings.useCustomAccent ? L"Custom" : L"ThemeCol", m.settings.useCustomAccent, HitAction::SettingTheme, L"Custom accent color"});
-    sets.push_back({m.settings.presetTheme >= 5 ? kThemes[m.settings.presetTheme] : L"None", m.settings.presetTheme >= 5, HitAction::SettingTheme, L"Preset theme"});
-    sets.push_back({kPosModes[std::clamp(m.settings.posPreset, 0, 6)], m.settings.posPreset != 0, HitAction::SettingPosMode, L"Pos preset"});
+    sets.push_back({kFsModes[std::clamp(m.settings.fsMode, 0, 2)], m.settings.fsMode != 2, HitAction::SettingFsMode, L"Fullscreen behavior"});
+    sets.push_back({m.settings.autoExpandOnHover ? L"Hover" : L"Click", m.settings.autoExpandOnHover, HitAction::SettingHover, L"Open on hover vs click"});
+    sets.push_back({m.settings.compactPill ? L"Slim" : L"Std", m.settings.compactPill, HitAction::SettingCompact, L"Compact micro-pill"});
+    sets.push_back({kPosModes[std::clamp(m.settings.posMode, 0, 6)], m.settings.posMode != 1, HitAction::SettingPosMode, L"Island position"});
+    sets.push_back({m.settings.wallpaperSync ? L"WallSync" : L"FixedCol", m.settings.wallpaperSync, HitAction::SettingWallSync, L"Adaptive color sync"});
+    sets.push_back({m.settings.useCustomAccent ? L"Custom" : L"ThemeCol", m.settings.useCustomAccent, HitAction::SettingCustomAccent, L"Custom accent toggle"});
     if (m.monitorCount > 1) {
         wchar_t monLbl[24];
         swprintf_s(monLbl, L"Mon %d", (m.settings.monitorIndex % m.monitorCount) + 1);
         sets.push_back({monLbl, true, HitAction::SettingMonitor, L"Move to next monitor"});
     }
-    sets.push_back({m.settings.showHoverTooltips ? L"Tooltips" : L"NoTips", m.settings.showHoverTooltips, HitAction::SettingHover, L"Hover tooltips"});
-    sets.push_back({m.settings.enablePressFeedback ? L"PressFB" : L"NoPress", m.settings.enablePressFeedback, HitAction::SettingCompact, L"Press feedback"});
-    sets.push_back({m.settings.smoothColorTransitions ? L"SmoothClr" : L"Instant", m.settings.smoothColorTransitions, HitAction::SettingWallSync, L"Smooth transitions"});
-    sets.push_back({m.settings.textureCaching ? L"CacheTex" : L"NoCache", m.settings.textureCaching, HitAction::SettingWallSync, L"Texture cache"});
-    sets.push_back({m.settings.smartRedraw ? L"SmartRdr" : L"FullRdr", m.settings.smartRedraw, HitAction::SettingWallSync, L"Smart redraw"});
-    sets.push_back({m.settings.lowMemoryMode ? L"LowMem" : L"Normal", m.settings.lowMemoryMode, HitAction::SettingWallSync, L"Low memory mode"});
-    sets.push_back({m.settings.entranceAnimation ? L"EntrAnim" : L"NoEntr", m.settings.entranceAnimation, HitAction::SettingWallSync, L"Entrance anim"});
-    sets.push_back({m.settings.exitAnimation ? L"ExitAnim" : L"NoExit", m.settings.exitAnimation, HitAction::SettingWallSync, L"Exit anim"});
-    sets.push_back({m.settings.pulseToMusic ? L"PulseMus" : L"NoPulse", m.settings.pulseToMusic, HitAction::SettingWallSync, L"Music pulse"});
-    sets.push_back({m.settings.volumeVisualization ? L"VolViz" : L"NoVolV", m.settings.volumeVisualization, HitAction::SettingWallSync, L"Volume viz"});
-    sets.push_back({m.settings.enableNotifications ? L"Notifs" : L"NoNotif", m.settings.enableNotifications, HitAction::SettingWallSync, L"Notifications"});
-    sets.push_back({m.settings.notifAppFilters ? L"NotFilt" : L"AllNot", m.settings.notifAppFilters, HitAction::SettingWallSync, L"App filters"});
-    sets.push_back({m.settings.quickReplyEnabled ? L"QuickRep" : L"NoRep", m.settings.quickReplyEnabled, HitAction::SettingWallSync, L"Quick reply"});
-    sets.push_back({m.settings.notifGrouping ? L"GrpNot" : L"NoGrp", m.settings.notifGrouping, HitAction::SettingWallSync, L"Notif grouping"});
-    sets.push_back({m.settings.notifBadge ? L"Badge" : L"NoBdg", m.settings.notifBadge, HitAction::SettingWallSync, L"Notif badge"});
-    sets.push_back({m.settings.notifPreview ? L"Preview" : L"NoPrev", m.settings.notifPreview, HitAction::SettingWallSync, L"Notif preview"});
-    sets.push_back({m.settings.notifSound ? L"SndNot" : L"NoSnd", m.settings.notifSound, HitAction::SettingWallSync, L"Notif sound"});
-    sets.push_back({m.settings.volumeSliderInPill ? L"VolPill" : L"NoVolP", m.settings.volumeSliderInPill, HitAction::SettingWallSync, L"Vol slider"});
-    sets.push_back({m.settings.enableAcrylic ? L"Acrylic" : L"Opaque", m.settings.enableAcrylic, HitAction::SettingWallSync, L"Acrylic effect"});
-    sets.push_back({m.settings.showDesktopIcons ? L"DeskIcn" : L"HideIcn", m.settings.showDesktopIcons, HitAction::SettingWallSync, L"Desktop icons"});
-    sets.push_back({m.settings.launchAtLogin ? L"Autostart" : L"Manual", m.settings.launchAtLogin, HitAction::SettingAutostart, L"Launch at login"});
+    sets.push_back({m.settings.showHoverTooltips ? L"Tooltips" : L"NoTips", m.settings.showHoverTooltips, HitAction::SettingTooltips, L"Hover tooltips"});
+    sets.push_back({m.settings.enablePressFeedback ? L"PressFB" : L"NoPress", m.settings.enablePressFeedback, HitAction::SettingPressFeedback, L"Press feedback"});
+    sets.push_back({m.settings.smoothColorTransitions ? L"SmoothClr" : L"Instant", m.settings.smoothColorTransitions, HitAction::SettingSmoothColor, L"Smooth color blend"});
+    sets.push_back({m.settings.pulseToMusic ? L"PulseMus" : L"NoPulse", m.settings.pulseToMusic, HitAction::SettingPulseMusic, L"Pulse pill to music"});
+    sets.push_back({m.settings.volumeVisualization ? L"VolViz" : L"NoVolV", m.settings.volumeVisualization, HitAction::SettingVolumeViz, L"Volume bar overlay"});
+    sets.push_back({m.settings.enableNotifications ? L"Notifs" : L"NoNotif", m.settings.enableNotifications, HitAction::SettingNotifications, L"Notification banners"});
+    sets.push_back({m.settings.volumeSliderInPill ? L"VolPill" : L"NoVolP", m.settings.volumeSliderInPill, HitAction::SettingVolumeSliderPill, L"Pill volume control"});
+    sets.push_back({m.settings.enableAcrylic ? L"Acrylic" : L"Opaque", m.settings.enableAcrylic, HitAction::SettingAcrylic, L"Glass translucency"});
+    sets.push_back({m.settings.showDesktopIcons ? L"DeskIcn" : L"HideIcn", m.settings.showDesktopIcons, HitAction::SettingDesktopIcons, L"Show/hide desktop icons"});
+    sets.push_back({m.settings.launchAtLogin ? L"Autostart" : L"Manual", m.settings.launchAtLogin, HitAction::SettingAutostart, L"Launch at Windows login"});
 
     int idx = 0;
     for (const auto& s : sets) {
@@ -2549,7 +2518,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
         if (row >= rows) break;
         int col = idx % maxPerRow;
         float x = bar.left + col * (btnW + gap);
-        float y = bar.top + row * rowH + 4;
+        float y = bar.top + row * rowH + 2;
         D2D1_RECT_F sr{x, y, x + btnW, y + btnH};
         bool hov = IsHovered(sr, m.mousePos);
         if (hov) hoverHint = s.hint;

@@ -5,6 +5,7 @@
 #include "clipboard_shelf.hpp"
 #include "renderer.hpp"
 #include "extras.hpp"
+#include "uia_provider.hpp"
 
 class PulseIslandApp {
 public:
@@ -128,7 +129,10 @@ public:
     int pulseWallStyle_ = -1;
     D2D1_COLOR_F pulseWallPrim_{0.22f, 0.78f, 0.98f, 1.0f};
     D2D1_COLOR_F pulseWallSec_{0.42f, 0.56f, 0.98f, 1.0f};
+    bool liveThemeSynced_ = false;
+    bool liveThemePlaying_ = false;
     FILETIME lastPwMtime_{};
+    FILETIME lastLiveThemeMtime_{};
     std::chrono::steady_clock::time_point lastPwCheck_{};
     void RefreshWallpaperAccentAsync();
     void RefreshPulseWallTheme();
@@ -147,6 +151,7 @@ public:
     std::chrono::steady_clock::time_point leaveStart_{};
     bool insideBounds_ = false;
     bool prevMouseDownOutside_ = false;
+    bool lastFgFsActive_ = false;
     std::chrono::steady_clock::time_point lastFrame_{};
     double animTimeSec_ = 0.0;
 
@@ -155,4 +160,5 @@ public:
     NOTIFYICONDATAW nid_{};
     HICON trayIcon_ = nullptr;
     bool trayAdded_ = false;
+    pulse_uia::UiaHost uia_;
 };

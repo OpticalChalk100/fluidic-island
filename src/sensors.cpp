@@ -36,55 +36,159 @@ uint64_t FtToU64(const FILETIME& ft) {
     return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
 }
 
-// Scan all visible windows for true fullscreen (no caption bar + covers >=95% of monitor).
-// A maximized window keeps its title bar (WS_CAPTION) so it won't trigger this.
+// Detect genuine fullscreen window on PulseIsland's monitor using the same Z-order and style checks as PulseWall.
 static bool IsAnyWindowTrueFullscreen(HWND selfHwnd) {
-    HMONITOR mon = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR targetMon = selfHwnd ? MonitorFromWindow(selfHwnd, MONITOR_DEFAULTTONEAREST)
+                                  : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi{};
     mi.cbSize = sizeof(mi);
-    if (!GetMonitorInfoW(mon, &mi)) return false;
-    long thresholdW = (long)((mi.rcMonitor.right - mi.rcMonitor.left) * 0.95);
-    long thresholdH = (long)((mi.rcMonitor.bottom - mi.rcMonitor.top) * 0.95);
+    if (!GetMonitorInfoW(targetMon, &mi)) return false;
+
+    double monArea = std::max(1.0, static_cast<double>(mi.rcMonitor.right - mi.rcMonitor.left) *
+                                   static_cast<double>(mi.rcMonitor.bottom - mi.rcMonitor.top));
+
+    HWND progman = FindWindowW(L"Progman", nullptr);
+    HWND defView = progman ? FindWindowExW(progman, nullptr, L"SHELLDLL_DefView", nullptr) : nullptr;
+    HWND workerW = nullptr;
+    if (!defView) {
+        HWND w = nullptr;
+        while ((w = FindWindowExW(nullptr, w, L"WorkerW", nullptr)) != nullptr) {
+            if (HWND dv = FindWindowExW(w, nullptr, L"SHELLDLL_DefView", nullptr)) {
+                workerW = w;
+                defView = dv;
+                break;
+            }
+        }
+    }
+    HWND desktopRoot = defView ? GetAncestor(defView, GA_ROOT) : nullptr;
+    HWND fg = GetForegroundWindow();
 
     struct Ctx {
         HWND self;
-        long tw, th;
-        MONITORINFO* mi;
-        bool* found;
-    };
-    Ctx ctx{selfHwnd, thresholdW, thresholdH, &mi, new bool(false)};
+        HWND progman;
+        HWND workerW;
+        HWND defView;
+        HWND desktopRoot;
+        HWND fg;
+        HMONITOR targetMon;
+        RECT rcMonitor;
+        double monArea;
+        bool found;
+    } ctx{selfHwnd, progman, workerW, defView, desktopRoot, fg, targetMon, mi.rcMonitor, monArea, false};
 
     EnumWindows([](HWND h, LPARAM lp) -> BOOL {
         auto* c = reinterpret_cast<Ctx*>(lp);
         if (!h || h == c->self) return TRUE;
+
+        // Reached desktop host in top-to-bottom Z-order before any fullscreen window
+        if (h == c->desktopRoot || h == c->progman || (c->workerW && h == c->workerW) || h == c->defView)
+            return FALSE;
+
         if (!IsWindowVisible(h) || IsIconic(h)) return TRUE;
+
+        LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
+        if ((style & WS_CHILD) || (style & WS_DISABLED)) return TRUE;
+
         DWORD cloaked = 0;
         if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0)
             return TRUE;
+
+        LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if ((ex & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0) return TRUE;
+        if ((ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW)) return TRUE;
+        if (ex & WS_EX_LAYERED) {
+            BYTE alpha = 255;
+            DWORD flags = 0;
+            if (GetLayeredWindowAttributes(h, nullptr, &alpha, &flags) && (flags & LWA_ALPHA) && alpha < 25)
+                return TRUE;
+        }
+
         wchar_t cls[128] = {};
         GetClassNameW(h, cls, 128);
         if (_wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0 ||
             _wcsicmp(cls, L"Shell_TrayWnd") == 0 || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
-            _wcsicmp(cls, L"SHELLDLL_DefView") == 0) return TRUE;
-        RECT wr{}; if (!GetWindowRect(h, &wr)) return TRUE;
-        if ((wr.right - wr.left) < 100 || (wr.bottom - wr.top) < 100) return TRUE;
-        long interLeft = std::max(wr.left, c->mi->rcMonitor.left);
-        long interRight = std::min(wr.right, c->mi->rcMonitor.right);
-        long interTop = std::max(wr.top, c->mi->rcMonitor.top);
-        long interBottom = std::min(wr.bottom, c->mi->rcMonitor.bottom);
-        if (interRight <= interLeft || interBottom <= interTop) return TRUE;
-        long interW = interRight - interLeft;
-        long interH = interBottom - interTop;
-        if (interW >= c->tw && interH >= c->th) {
-            LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE);
-            if ((style & WS_CAPTION) == 0) { *c->found = true; return FALSE; }
+            _wcsicmp(cls, L"SHELLDLL_DefView") == 0 || _wcsicmp(cls, L"PulseIslandStageWnd") == 0 ||
+            wcsncmp(cls, L"PulseWall", 9) == 0 ||
+            _wcsicmp(cls, L"Windows.UI.Core.CoreWindow") == 0 ||
+            _wcsicmp(cls, L"NotifyIconOverflowWindow") == 0 ||
+            _wcsicmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0 ||
+            _wcsicmp(cls, L"Xaml_WindowedPopupClass") == 0) {
+            return TRUE;
         }
-        return !*c->found;
+        if (_wcsicmp(cls, L"ApplicationFrameWindow") == 0 &&
+            FindWindowExW(h, nullptr, L"Windows.UI.Core.CoreWindow", nullptr) == nullptr &&
+            FindWindowExW(h, nullptr, L"ApplicationFrameInputSinkWindow", nullptr) == nullptr &&
+            h != c->fg) {
+            return TRUE;
+        }
+
+        wchar_t title[128] = {};
+        int titleLen = GetWindowTextW(h, title, 128);
+        if (_wcsicmp(title, L"TranslucentTB") == 0) return TRUE;
+        if (titleLen == 0 && h != c->fg) return TRUE;
+
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid != 0) {
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hp) {
+                wchar_t exePath[MAX_PATH] = {};
+                DWORD sz = MAX_PATH;
+                if (QueryFullProcessImageNameW(hp, 0, exePath, &sz)) {
+                    const wchar_t* base = wcsrchr(exePath, L'\\');
+                    base = base ? (base + 1) : exePath;
+                    if (_wcsicmp(base, L"TranslucentTB.exe") == 0 ||
+                        _wcsicmp(base, L"SearchHost.exe") == 0 ||
+                        _wcsicmp(base, L"SearchApp.exe") == 0 ||
+                        _wcsicmp(base, L"StartMenuExperienceHost.exe") == 0 ||
+                        _wcsicmp(base, L"ShellExperienceHost.exe") == 0 ||
+                        _wcsicmp(base, L"TextInputHost.exe") == 0 ||
+                        _wcsicmp(base, L"Widgets.exe") == 0 ||
+                        _wcsicmp(base, L"WidgetService.exe") == 0 ||
+                        _wcsicmp(base, L"LockApp.exe") == 0 ||
+                        _wcsicmp(base, L"GameBar.exe") == 0 ||
+                        _wcsicmp(base, L"NVIDIA Overlay.exe") == 0) {
+                        CloseHandle(hp);
+                        return TRUE;
+                    }
+                }
+                CloseHandle(hp);
+            }
+        }
+
+        if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != c->targetMon)
+            return TRUE;
+
+        RECT wr{};
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &wr, sizeof(wr)))) {
+            if (!GetWindowRect(h, &wr)) return TRUE;
+        }
+        if ((wr.right - wr.left) < 120 || (wr.bottom - wr.top) < 120) return TRUE;
+
+        RECT interMon{};
+        double monFrac = 0.0;
+        if (IntersectRect(&interMon, &wr, &c->rcMonitor)) {
+            double area = static_cast<double>(interMon.right - interMon.left) *
+                          static_cast<double>(interMon.bottom - interMon.top);
+            monFrac = area / c->monArea;
+        }
+
+        RECT rawWr{};
+        bool noFrameOverhang = GetWindowRect(h, &rawWr) &&
+                               rawWr.left >= c->rcMonitor.left - 1 &&
+                               rawWr.top >= c->rcMonitor.top - 1 &&
+                               rawWr.right <= c->rcMonitor.right + 1 &&
+                               rawWr.bottom <= c->rcMonitor.bottom + 1;
+        bool hasCaption = (style & WS_CAPTION) != 0;
+        bool hasThick = (style & WS_THICKFRAME) != 0;
+        if (h == c->fg && monFrac >= 0.995 && !hasCaption && (!hasThick || noFrameOverhang)) {
+            c->found = true;
+            return FALSE;
+        }
+        return TRUE;
     }, reinterpret_cast<LPARAM>(&ctx));
 
-    bool found = *ctx.found;
-    delete ctx.found;
-    return found;
+    return ctx.found;
 }
 
 bool IsForegroundFullscreen(HWND ownHwnd) {
@@ -358,26 +462,12 @@ void SensorMonitor::WorkerLoop() {
     int tickCount = 0;
 
     HANDLE waits[2] = {stopEvent_, wakeEvent_};
-    bool lastFs = false;
-    int fsStableTicks = 0;
     while (true) {
         DWORD wr = WaitForMultipleObjects(2, waits, FALSE, 250); // poll 4x/sec for responsive fullscreen detection
         if (wr == WAIT_OBJECT_0) break;
         bool forced = (wr == WAIT_OBJECT_0 + 1);
         SystemStats next;
-        bool fsNow = IsForegroundFullscreen(ownHwnd_);
-        // Require 2 consecutive ticks (500ms) before changing state, to avoid flicker
-        if (fsNow == lastFs) {
-            fsStableTicks++;
-        } else {
-            fsStableTicks = 0;
-        }
-        if (fsStableTicks >= 2 || forced) {
-            next.fullscreenAppActive = fsNow;
-            lastFs = fsNow;
-        } else {
-            next.fullscreenAppActive = lastFs;
-        }
+        next.fullscreenAppActive = IsForegroundFullscreen(ownHwnd_);
 
         // CPU
         FILETIME idle{}, kernel{}, user{};

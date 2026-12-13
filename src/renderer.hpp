@@ -110,6 +110,8 @@ struct ThemePalette {
     D2D1_COLOR_F tabActiveBg;
     D2D1_COLOR_F pillBtnBg;
     D2D1_COLOR_F pillBtnHover;
+    D2D1_COLOR_F statusOk;
+    D2D1_COLOR_F statusAi;
 };
 
 struct RenderModel {
@@ -166,6 +168,8 @@ struct RenderModel {
     int pulseWallStyle = -1;
     D2D1_COLOR_F pulseWallPrim{0.22f, 0.78f, 0.98f, 1.0f};
     D2D1_COLOR_F pulseWallSec{0.42f, 0.56f, 0.98f, 1.0f};
+    bool liveThemeSynced = false;
+    bool liveThemePlaying = false;
 
     // Three-layer theme blending (synced with PulseWall taskbar)
     bool dockFollowVideo = true;              // sample video frame colors when playing
@@ -205,6 +209,7 @@ public:
 
     HitZone HitTest(float xDip, float yDip) const;
     D2D1_RECT_F GetCurrentBounds() const { return currentBounds_; }
+    const std::vector<HitZone>& GetHits() const { return hits_; }
 
     // Tooltip system
     void ShowTooltip(const std::wstring& text, const D2D1_RECT_F& rect);

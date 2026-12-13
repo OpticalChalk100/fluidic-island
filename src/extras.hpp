@@ -66,6 +66,7 @@ private:
     HANDLE thread_ = nullptr;
     volatile bool running_ = false;
     std::wstring url_;
+    std::string token_;
     std::vector<uint8_t> qrModules_;
     int qrSize_ = 0;
 };

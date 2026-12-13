@@ -289,7 +289,6 @@ struct AppSettings {
     int monitorIndex = 0; // 0: primary, >0: display index
     bool showSeconds = false;
     int collapseDelayMs = 450;
-    std::wstring geminiApiKey; // optional Gemini API key for conversational AI + Q&A
     bool shuffleEnabled = false;
     bool repeatEnabled = false;
     float themeIntensity = 0.5f; // Glass blur/transparency intensity 0-1

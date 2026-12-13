@@ -634,8 +634,15 @@ bool PhoneShareServer::Start(const std::wstring& shelfDir, OnFilesCb onFiles, On
     }
 
     listenSock_ = static_cast<uintptr_t>(s);
+    GUID g1{};
+    CoCreateGuid(&g1);
+    char tokBuf[32];
+    snprintf(tokBuf, sizeof(tokBuf), "%08lx%04x%04x",
+             static_cast<unsigned long>(g1.Data1), g1.Data2, g1.Data3);
+    token_ = tokBuf;
+
     std::string ip = DetectLanIp();
-    std::string urlUtf8 = "http://" + ip + ":" + std::to_string(boundPort);
+    std::string urlUtf8 = "http://" + ip + ":" + std::to_string(boundPort) + "/?t=" + token_;
     url_ = Utf8ToWide(urlUtf8);
     EncodeQrMatrix(urlUtf8, qrModules_, qrSize_);
 
@@ -697,6 +704,10 @@ static std::string UrlDecode(const std::string& s) {
 
 void PhoneShareServer::HandleClient(uintptr_t clientSock) {
     SOCKET cs = static_cast<SOCKET>(clientSock);
+    DWORD ioTimeoutMs = 5000;
+    setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ioTimeoutMs), sizeof(ioTimeoutMs));
+    setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&ioTimeoutMs), sizeof(ioTimeoutMs));
+
     std::string req;
     char buf[4096];
     size_t hdrEnd = std::string::npos;
@@ -738,7 +749,41 @@ void PhoneShareServer::HandleClient(uintptr_t clientSock) {
     std::string method, target;
     ls >> method >> target;
 
-    if (method == "GET" && target == "/") {
+    std::string pathOnly = target;
+    std::string queryStr;
+    if (auto qm = target.find('?'); qm != std::string::npos) {
+        pathOnly = target.substr(0, qm);
+        queryStr = target.substr(qm + 1);
+    }
+
+    auto extractParam = [&](const std::string& key) -> std::string {
+        size_t pos = 0;
+        std::string prefix = key + "=";
+        while (pos < queryStr.size()) {
+            size_t amp = queryStr.find('&', pos);
+            std::string part = (amp == std::string::npos) ? queryStr.substr(pos) : queryStr.substr(pos, amp - pos);
+            if (part.rfind(prefix, 0) == 0) return UrlDecode(part.substr(prefix.size()));
+            if (amp == std::string::npos) break;
+            pos = amp + 1;
+        }
+        return {};
+    };
+
+    auto constTimeEq = [](const std::string& a, const std::string& b) -> bool {
+        if (a.size() != b.size() || a.empty()) return false;
+        unsigned char diff = 0;
+        for (size_t i = 0; i < a.size(); i++) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+        return diff == 0;
+    };
+
+    std::string reqTok = extractParam("t");
+    if (!constTimeEq(reqTok, token_)) {
+        sendResp("403 Forbidden", "text/plain", "Unauthorized: scan the QR code from PulseIsland.");
+        closesocket(cs);
+        return;
+    }
+
+    if (method == "GET" && pathOnly == "/") {
         std::string html = R"HTML(<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PulseIsland Drop</title><style>
 body{font-family:system-ui,sans-serif;background:#0c111d;color:#eef4ff;margin:0;padding:18px;max-width:480px;margin:auto}
@@ -757,41 +802,45 @@ a{color:#7cd4ff;display:block;padding:8px 0;text-decoration:none;border-bottom:1
 <button onclick="sendText()">Send to PC Clipboard</button></div>
 <div class="card"><h2>Files on PC Shelf</h2><div id="list">Loading...</div></div>
 <script>
+const tok=new URLSearchParams(location.search).get('t')||'';
 async function sendFiles(){
  const fs=document.getElementById('f').files;
  for(const f of fs){
   document.getElementById('st').textContent='Uploading '+f.name+'...';
-  await fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});
+  await fetch('/upload?t='+encodeURIComponent(tok)+'&name='+encodeURIComponent(f.name),{method:'POST',body:f});
  }
  document.getElementById('st').textContent=fs.length?'Sent to PC Shelf!':'Pick a file first.';
  load();
 }
 async function sendText(){
  const v=document.getElementById('t').value; if(!v) return;
- await fetch('/text',{method:'POST',body:v});
+ await fetch('/text?t='+encodeURIComponent(tok),{method:'POST',body:v});
  document.getElementById('t').value='';
  document.getElementById('st').textContent='Copied to PC Clipboard!';
 }
 async function load(){
- const r=await fetch('/list'); const arr=await r.json();
- document.getElementById('list').innerHTML=arr.length?arr.map((x,i)=>`<a href="/file/${i}">${x}</a>`).join(''):'Shelf is empty';
+ const r=await fetch('/list?t='+encodeURIComponent(tok)); const arr=await r.json();
+ const listEl=document.getElementById('list');
+ if(!arr.length){ listEl.textContent='Shelf is empty'; return; }
+ const nodes=arr.map((x,i)=>{ const a=document.createElement('a'); a.href='/file/'+i+'?t='+encodeURIComponent(tok); a.textContent=x; return a; });
+ listEl.replaceChildren(...nodes);
 }
 load();
 </script></body></html>)HTML";
         sendResp("200 OK", "text/html; charset=utf-8", html);
-    } else if (method == "POST" && target.rfind("/upload", 0) == 0) {
-        std::string fname = "phone_upload.bin";
-        auto np = target.find("name=");
-        if (np != std::string::npos) {
-            fname = UrlDecode(target.substr(np + 5));
-        }
+    } else if (method == "POST" && pathOnly == "/upload") {
+        std::string fname = extractParam("name");
+        if (fname.empty()) fname = "phone_upload.bin";
         std::wstring wname = Utf8ToWide(fname);
+        if (auto sl = wname.find_last_of(L"\\/"); sl != std::wstring::npos) wname = wname.substr(sl + 1);
         std::wstring clean;
         for (wchar_t c : wname) {
-            if (c == L'\\' || c == L'/' || c == L':' || c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') clean += L'_';
+            if (c < 32 || c == L'\\' || c == L'/' || c == L':' || c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') clean += L'_';
             else clean += c;
         }
-        if (clean.empty()) clean = L"phone_upload.bin";
+        while (!clean.empty() && (clean.front() == L'.' || clean.front() == L' ')) clean.erase(clean.begin());
+        while (!clean.empty() && (clean.back() == L'.' || clean.back() == L' ')) clean.pop_back();
+        if (clean.empty() || clean == L"." || clean == L"..") clean = L"phone_upload.bin";
         std::wstring outPath = shelfDir_ + L"\\" + clean;
         std::ofstream ofs(WideToUtf8(outPath), std::ios::binary | std::ios::trunc);
         if (ofs.is_open()) {
@@ -802,10 +851,10 @@ load();
         } else {
             sendResp("500 Error", "text/plain", "Write failed");
         }
-    } else if (method == "POST" && target == "/text") {
+    } else if (method == "POST" && pathOnly == "/text") {
         if (!body.empty() && onText_) onText_(Utf8ToWide(body));
         sendResp("200 OK", "text/plain", "OK");
-    } else if (method == "GET" && target == "/list") {
+    } else if (method == "GET" && pathOnly == "/list") {
         std::string j = "[";
         if (getShelf_) {
             auto items = getShelf_();
@@ -816,8 +865,8 @@ load();
         }
         j += "]";
         sendResp("200 OK", "application/json", j);
-    } else if (method == "GET" && target.rfind("/file/", 0) == 0) {
-        size_t idx = static_cast<size_t>(atoi(target.c_str() + 6));
+    } else if (method == "GET" && pathOnly.rfind("/file/", 0) == 0) {
+        size_t idx = static_cast<size_t>(atoi(pathOnly.c_str() + 6));
         std::vector<ShelfItem> items = getShelf_ ? getShelf_() : std::vector<ShelfItem>{};
         if (idx < items.size()) {
             std::ifstream ifs(WideToUtf8(items[idx].path), std::ios::binary);
@@ -1149,8 +1198,7 @@ bool SampleWallpaperAccent(D2D1_COLOR_F& outColor) {
         float mx = std::max({r, g, b});
         float mn = std::min({r, g, b});
         float sat = mx - mn;
-        float lum = 0.299f * r + 0.587f * g + 0.114f * b;
-        float w = (0.05f + sat * 2.0f) * 1.0f; // weight all pixels more evenly
+        float w = 0.05f + sat * 2.0f; // weight all pixels more evenly
         sumR += r * w; sumG += g * w; sumB += b * w; totalW += w;
     }
     if (totalW <= 0.001f) return false; // very lenient
@@ -1290,13 +1338,30 @@ bool SamplePulseWallPalette(int kind, int shaderIdx, const std::wstring& mediaPa
 
 // --- SampleScreenPalette: BitBlt + GetDIBits from foreground window center ---
 bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outSecondary) {
-    if (!hwnd || !IsWindow(hwnd)) return false;
+    if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+
+    wchar_t cls[128] = {};
+    GetClassNameW(hwnd, cls, 128);
+    if (_wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0 ||
+        _wcsicmp(cls, L"Shell_TrayWnd") == 0 || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
+        _wcsicmp(cls, L"SHELLDLL_DefView") == 0 || _wcsicmp(cls, L"PulseIslandStageWnd") == 0 ||
+        wcsncmp(cls, L"PulseWall", 9) == 0) {
+        return false;
+    }
 
     RECT wr{};
     if (!GetWindowRect(hwnd, &wr)) return false;
     int w = wr.right - wr.left;
     int h = wr.bottom - wr.top;
-    if (w <= 0 || h <= 0) return false;
+    if (w < 120 || h < 80) return false;
+
+    // Sample only the compact center region of the window directly to avoid full-screen DIB allocation
+    int sampleW = std::clamp(w / 4, 60, 160);
+    int sampleH = std::clamp(h / 4, 40, 120);
+    sampleW = std::min(sampleW, w);
+    sampleH = std::min(sampleH, h);
+    int sx = wr.left + (w - sampleW) / 2;
+    int sy = wr.top + (h - sampleH) / 2;
 
     HDC screenDc = GetDC(nullptr);
     if (!screenDc) return false;
@@ -1305,8 +1370,8 @@ bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outS
 
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h; // top-down
+    bmi.bmiHeader.biWidth = sampleW;
+    bmi.bmiHeader.biHeight = -sampleH; // top-down
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -1321,8 +1386,7 @@ bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outS
     }
     HGDIOBJ oldBmp = SelectObject(memDc, dibBmp);
 
-    // BitBlt the foreground window contents
-    if (!BitBlt(memDc, 0, 0, w, h, screenDc, wr.left, wr.top, SRCCOPY)) {
+    if (!BitBlt(memDc, 0, 0, sampleW, sampleH, screenDc, sx, sy, SRCCOPY)) {
         SelectObject(memDc, oldBmp);
         DeleteObject(dibBmp);
         DeleteDC(memDc);
@@ -1330,36 +1394,21 @@ bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outS
         return false;
     }
 
-    // Sample from center region of the window (where video content is)
-    int cx = w / 2, cy = h / 2;
-    int sampleW = w / 4, sampleH = h / 4;
-    int sx = cx - sampleW / 2, sy = cy - sampleH / 2;
-    if (sx < 0) sx = 0; if (sy < 0) sy = 0;
-    if (sx + sampleW > w) sampleW = w - sx;
-    if (sy + sampleH > h) sampleH = h - sy;
-
     uint8_t* px = static_cast<uint8_t*>(bits);
-    int stride = w * 4;
+    int stride = sampleW * 4;
 
     double sumR = 0, sumG = 0, sumB = 0, sumW = 0;
-    int count = 0;
     int nsamples = 0;
-    // Cap samples to avoid stack/heap blowup on large windows
     std::vector<int> sampleBuf;
-    sampleBuf.reserve(4096);
+    sampleBuf.reserve(2048 * 3);
 
-    for (int y = sy; y < sy + sampleH; y += 4) {
-        for (int x = sx; x < sx + sampleW; x += 4) {
-            if (nsamples >= 4096) break;
+    for (int y = 0; y < sampleH; y += 2) {
+        for (int x = 0; x < sampleW; x += 2) {
+            if (nsamples >= 2048) break;
             uint8_t* p = px + y * stride + x * 4;
             float b = p[0] / 255.0f;
             float g = p[1] / 255.0f;
             float r = p[2] / 255.0f;
-            float a = p[3] / 255.0f;
-            if (a < 0.25f) continue;
-            r = std::min(1.0f, r / a);
-            g = std::min(1.0f, g / a);
-            b = std::min(1.0f, b / a);
             float mx = std::max({r, g, b});
             float mn = std::min({r, g, b});
             float sat = mx - mn;
@@ -1371,9 +1420,8 @@ bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outS
             sampleBuf.push_back(static_cast<int>(g * 255));
             sampleBuf.push_back(static_cast<int>(b * 255));
             nsamples++;
-            count++;
         }
-        if (nsamples >= 4096) break;
+        if (nsamples >= 2048) break;
     }
 
     SelectObject(memDc, oldBmp);
@@ -1391,7 +1439,6 @@ bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outS
     // Secondary = color furthest from primary (vibrant contrast)
     float bestDist = 0.0f;
     float sr = pr, sg = pg, sb = pb;
-    float bestW = 1.0f;
     for (int i = 0; i < nsamples; i++) {
         float r = sampleBuf[i * 3 + 0] / 255.0f;
         float g = sampleBuf[i * 3 + 1] / 255.0f;
@@ -1400,7 +1447,6 @@ bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outS
         if (dist > bestDist && dist > 0.15f) {
             bestDist = dist;
             sr = r; sg = g; sb = b;
-            bestW = 1.0f;
         }
     }
 

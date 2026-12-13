@@ -199,7 +199,6 @@ void WorkspaceStore::Load() {
         else if (line.rfind("wallsync=", 0) == 0) settings_.wallpaperSync = (line.substr(9) != "0");
         else if (line.rfind("pos=", 0) == 0) settings_.posMode = std::clamp(atoi(line.c_str() + 4), 0, 6);
         else if (line.rfind("mon=", 0) == 0) settings_.monitorIndex = std::max(0, atoi(line.c_str() + 4));
-        else if (line.rfind("geminikey=", 0) == 0) settings_.geminiApiKey = UnescapeLine(line.substr(10));
         else if (line.rfind("note=", 0) == 0) quickNote_ = UnescapeLine(line.substr(5));
         else if (line.rfind("todo0=", 0) == 0) todos_.push_back({UnescapeLine(line.substr(6)), false});
         else if (line.rfind("todo1=", 0) == 0) todos_.push_back({UnescapeLine(line.substr(6)), true});
@@ -280,7 +279,6 @@ void WorkspaceStore::Save() {
     out << "wallsync=" << (settings_.wallpaperSync ? "1" : "0") << "\n";
     out << "pos=" << settings_.posMode << "\n";
     out << "mon=" << settings_.monitorIndex << "\n";
-    if (!settings_.geminiApiKey.empty()) out << "geminikey=" << EscapeLine(settings_.geminiApiKey) << "\n";
     out << "note=" << EscapeLine(quickNote_) << "\n";
     for (const auto& t : todos_) {
         out << (t.done ? "todo1=" : "todo0=") << EscapeLine(t.text) << "\n";
@@ -378,21 +376,23 @@ void WorkspaceStore::AddClipText(const std::wstring& inputText) {
     // Ignore huge multi-MB clipboard blobs in history to keep memory tiny
     if (text.size() > 8192) text.resize(8192);
 
-    std::lock_guard<std::mutex> lk(mu_);
-    clips_.erase(std::remove_if(clips_.begin(), clips_.end(), [&](const ClipEntry& e) {
-        return e.text == text;
-    }), clips_.end());
-    ClipEntry entry;
-    entry.text = text;
-    entry.preview = MakePreview(text);
-    entry.timestamp = NowHHMM();
-    entry.isUrl = LooksLikeUrl(text);
-    entry.id = nextClipId_++;
-    entry.isFavorite = false;
-    entry.category = entry.isUrl ? 2 : 1; // 1=Text, 2=URL
-    entry.richText = false;
-    clips_.insert(clips_.begin(), std::move(entry));
-    if (clips_.size() > 20) clips_.resize(20);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        clips_.erase(std::remove_if(clips_.begin(), clips_.end(), [&](const ClipEntry& e) {
+            return e.text == text;
+        }), clips_.end());
+        ClipEntry entry;
+        entry.text = text;
+        entry.preview = MakePreview(text);
+        entry.timestamp = NowHHMM();
+        entry.isUrl = LooksLikeUrl(text);
+        entry.id = nextClipId_++;
+        entry.isFavorite = false;
+        entry.category = entry.isUrl ? 2 : 1; // 1=Text, 2=URL
+        entry.richText = false;
+        clips_.insert(clips_.begin(), std::move(entry));
+        if (clips_.size() > 20) clips_.resize(20);
+    }
     Save();
 }
 
@@ -468,8 +468,11 @@ std::vector<ClipEntry> WorkspaceStore::GetClipboardHistory() const {
 }
 
 void WorkspaceStore::ClearClipboardHistory() {
-    std::lock_guard<std::mutex> lk(mu_);
-    clips_.clear();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        clips_.clear();
+    }
+    Save();
 }
 
 void WorkspaceStore::AddShelfFiles(const std::vector<std::wstring>& paths) {
@@ -498,8 +501,10 @@ void WorkspaceStore::RemoveShelfItem(size_t idx) {
 }
 
 void WorkspaceStore::ToggleShelfFavorite(size_t idx) {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (idx < shelf_.size()) shelf_[idx].isFavorite = !shelf_[idx].isFavorite;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (idx < shelf_.size()) shelf_[idx].isFavorite = !shelf_[idx].isFavorite;
+    }
     Save();
 }
 
@@ -518,9 +523,11 @@ std::vector<ShelfItem> WorkspaceStore::GetShelf() const {
 
 // Shelf categories
 void WorkspaceStore::SetShelfCategory(size_t idx, int category) {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (idx < shelf_.size()) {
-        shelf_[idx].category = category;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (idx < shelf_.size()) {
+            shelf_[idx].category = category;
+        }
     }
     Save();
 }
@@ -544,52 +551,64 @@ std::vector<ShelfItem> WorkspaceStore::SearchShelf(const std::wstring& query) co
 // Shelf cleanup - remove items older than N days
 void WorkspaceStore::CleanupShelf(int days) {
     if (days <= 0) return;
-    std::lock_guard<std::mutex> lk(mu_);
-    auto cutoff = std::chrono::steady_clock::now() - std::chrono::hours(24 * days);
-    shelf_.erase(std::remove_if(shelf_.begin(), shelf_.end(), [&](const ShelfItem& item) {
-        return item.addedTime < cutoff;
-    }), shelf_.end());
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto cutoff = std::chrono::steady_clock::now() - std::chrono::hours(24 * days);
+        shelf_.erase(std::remove_if(shelf_.begin(), shelf_.end(), [&](const ShelfItem& item) {
+            return item.addedTime < cutoff;
+        }), shelf_.end());
+    }
     Save();
 }
 
 // Clipboard favorites
 void WorkspaceStore::ToggleClipFavorite(size_t idx) {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (idx < clips_.size()) {
-        clips_[idx].isFavorite = !clips_[idx].isFavorite;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (idx < clips_.size()) {
+            clips_[idx].isFavorite = !clips_[idx].isFavorite;
+        }
     }
     Save();
 }
 
 // Clipboard categories
 void WorkspaceStore::SetClipCategory(size_t idx, int category) {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (idx < clips_.size()) {
-        clips_[idx].category = category;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (idx < clips_.size()) {
+            clips_[idx].category = category;
+        }
     }
     Save();
 }
 
 // Clipboard templates
 void WorkspaceStore::AddClipboardTemplate(const std::wstring& templateText) {
-    std::lock_guard<std::mutex> lk(mu_);
-    settings_.clipboardTemplates.push_back(templateText);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        settings_.clipboardTemplates.push_back(templateText);
+    }
     Save();
 }
 
 void WorkspaceStore::RemoveClipboardTemplate(size_t idx) {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (idx < settings_.clipboardTemplates.size()) {
-        settings_.clipboardTemplates.erase(settings_.clipboardTemplates.begin() + idx);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (idx < settings_.clipboardTemplates.size()) {
+            settings_.clipboardTemplates.erase(settings_.clipboardTemplates.begin() + idx);
+        }
     }
     Save();
 }
 
 // QR customization
 void WorkspaceStore::SetQRColors(uint32_t darkColor, uint32_t lightColor) {
-    std::lock_guard<std::mutex> lk(mu_);
-    settings_.qrDarkColor = darkColor;
-    settings_.qrLightColor = lightColor;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        settings_.qrDarkColor = darkColor;
+        settings_.qrLightColor = lightColor;
+    }
     Save();
 }
 
@@ -607,38 +626,44 @@ std::wstring WorkspaceStore::ExportShelfAsZip() const {
 void WorkspaceStore::AddRichClipText(const std::wstring& text, const std::wstring& htmlContent) {
     if (text.empty()) return;
 
-    std::lock_guard<std::mutex> lk(mu_);
-    clips_.erase(std::remove_if(clips_.begin(), clips_.end(), [&](const ClipEntry& e) {
-        return e.text == text;
-    }), clips_.end());
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        clips_.erase(std::remove_if(clips_.begin(), clips_.end(), [&](const ClipEntry& e) {
+            return e.text == text;
+        }), clips_.end());
 
-    ClipEntry entry;
-    entry.text = text;
-    entry.preview = MakePreview(text);
-    entry.timestamp = NowHHMM();
-    entry.isUrl = LooksLikeUrl(text);
-    entry.id = nextClipId_++;
-    entry.isFavorite = false;
-    entry.category = entry.isUrl ? 2 : 1;
-    entry.richText = true;
-    entry.htmlContent = htmlContent;
+        ClipEntry entry;
+        entry.text = text;
+        entry.preview = MakePreview(text);
+        entry.timestamp = NowHHMM();
+        entry.isUrl = LooksLikeUrl(text);
+        entry.id = nextClipId_++;
+        entry.isFavorite = false;
+        entry.category = entry.isUrl ? 2 : 1;
+        entry.richText = true;
+        entry.htmlContent = htmlContent;
 
-    clips_.insert(clips_.begin(), std::move(entry));
-    if (clips_.size() > 20) clips_.resize(20);
+        clips_.insert(clips_.begin(), std::move(entry));
+        if (clips_.size() > 20) clips_.resize(20);
+    }
     Save();
 }
 
 // Quick actions
 void WorkspaceStore::AddQuickAction(const std::wstring& command) {
-    std::lock_guard<std::mutex> lk(mu_);
-    settings_.quickActionCommands.push_back(command);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        settings_.quickActionCommands.push_back(command);
+    }
     Save();
 }
 
 void WorkspaceStore::RemoveQuickAction(size_t idx) {
-    std::lock_guard<std::mutex> lk(mu_);
-    if (idx < settings_.quickActionCommands.size()) {
-        settings_.quickActionCommands.erase(settings_.quickActionCommands.begin() + idx);
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (idx < settings_.quickActionCommands.size()) {
+            settings_.quickActionCommands.erase(settings_.quickActionCommands.begin() + idx);
+        }
     }
     Save();
 }

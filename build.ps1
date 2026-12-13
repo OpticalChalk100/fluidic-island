@@ -19,7 +19,6 @@ $sources = @(
     "$PSScriptRoot\src\sensors.cpp",
     "$PSScriptRoot\src\clipboard_shelf.cpp",
     "$PSScriptRoot\src\extras.cpp",
-    "$PSScriptRoot\src\hitodama.cpp",
     $resObj
 )
 
@@ -29,7 +28,7 @@ $libs = @(
     '-lruntimeobject', '-lsetupapi', '-liphlpapi', '-lshlwapi',
     '-lshell32', '-luser32', '-lgdi32', '-ladvapi32',
     '-lwinhttp', '-lws2_32', '-ldxva2', '-lwbemuuid', '-lwinmm', '-ldwmapi',
-    '-lmfplat', '-lmf', '-lmfreadwrite', '-lmfuuid'
+    '-lmfplat', '-lmf', '-lmfreadwrite', '-lmfuuid', '-luiautomationcore'
 )
 
 & $clang -std=c++20 -O2 -Os -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DNTDDI_VERSION=0x0A000008 `

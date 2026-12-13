@@ -64,74 +64,32 @@ std::wstring ExpandEnvW(const wchar_t* s) {
     return (n > 0 && n < MAX_PATH * 2) ? std::wstring(buf) : std::wstring(s);
 }
 
-std::wstring FirstExistingPath(std::initializer_list<const wchar_t*> paths) {
-    for (const wchar_t* raw : paths) {
-        std::wstring p = ExpandEnvW(raw);
-        if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return p;
-    }
-    return {};
-}
-
-std::wstring FindBrowserExe(const std::wstring& hint) {
-    std::wstring low = hint;
-    for (auto& c : low) c = towlower(c);
-    if (low.find(L"brave") != std::wstring::npos) {
-        return FirstExistingPath({
-            L"%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-            L"%ProgramFiles%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-            L"%ProgramFiles(x86)%\\BraveSoftware\\Brave-Browser\\Application\\brave.exe"
-        });
-    }
-    if (low.find(L"chrome") != std::wstring::npos) {
-        return FirstExistingPath({
-            L"%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
-            L"%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe",
-            L"%LOCALAPPDATA%\\Google\\Chrome\\Application\\chrome.exe"
-        });
-    }
-    if (low.find(L"edge") != std::wstring::npos) {
-        return FirstExistingPath({
-            L"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
-            L"%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"
-        });
-    }
-    if (low.find(L"firefox") != std::wstring::npos) {
-        return FirstExistingPath({
-            L"%ProgramFiles%\\Mozilla Firefox\\firefox.exe",
-            L"%ProgramFiles(x86)%\\Mozilla Firefox\\firefox.exe"
-        });
-    }
-    return {};
-}
-
-void OpenTargetWithOptionalBrowser(const std::wstring& target, const std::wstring& browserHint) {
-    if (!browserHint.empty()) {
-        std::wstring exe = FindBrowserExe(browserHint);
-        if (!exe.empty()) {
-            std::wstring arg = L"\"" + target + L"\"";
-            ShellExecuteW(nullptr, L"open", exe.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL);
-            return;
+void SetDesktopIconsVisible(bool show) {
+    HWND progman = FindWindowW(L"Progman", nullptr);
+    HWND defView = progman ? FindWindowExW(progman, nullptr, L"SHELLDLL_DefView", nullptr) : nullptr;
+    if (!defView) {
+        HWND worker = nullptr;
+        while ((worker = FindWindowExW(nullptr, worker, L"WorkerW", nullptr)) != nullptr) {
+            defView = FindWindowExW(worker, nullptr, L"SHELLDLL_DefView", nullptr);
+            if (defView) break;
         }
     }
-    ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-}
-
-void SendKeyChord(WORD mod, WORD vk) {
-    INPUT in[4]{};
-    in[0].type = INPUT_KEYBOARD; in[0].ki.wVk = mod;
-    in[1].type = INPUT_KEYBOARD; in[1].ki.wVk = vk;
-    in[2].type = INPUT_KEYBOARD; in[2].ki.wVk = vk; in[2].ki.dwFlags = KEYEVENTF_KEYUP;
-    in[3].type = INPUT_KEYBOARD; in[3].ki.wVk = mod; in[3].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(4, in, sizeof(INPUT));
+    if (defView) {
+        if (HWND list = FindWindowExW(defView, nullptr, L"SysListView32", nullptr)) {
+            ShowWindow(list, show ? SW_SHOWNA : SW_HIDE);
+        } else {
+            ShowWindow(defView, show ? SW_SHOWNA : SW_HIDE);
+        }
+    }
 }
 
 } // namespace
 
 PulseIslandApp::PulseIslandApp() {
-    expandSpring_.Snap(1.0f);      // start expanded so it's visible on boot
+    expandSpring_.Snap(0.0f);
     hideSpring_.Snap(0.0f);
-    userWantsVisible_ = false;     // auto-hide is active from the start
-    expanded_ = true;              // start expanded
+    userWantsVisible_ = false;
+    expanded_ = false;
     tuckSpring_.Snap(0.0f);
     hoverSpring_.Snap(0.0f);
     dodgeSpring_.Snap(0.0f);
@@ -168,8 +126,6 @@ PulseIslandApp::~PulseIslandApp() {
         dropTarget_->Release();
         dropTarget_ = nullptr;
     }
-    // Unregister context menu
-    UnregisterContextMenu();
     sensors_.Stop();
     media_.Stop();
 }
@@ -199,6 +155,7 @@ bool PulseIslandApp::Init(HINSTANCE hInst) {
         nullptr, nullptr, hInst_, this);
     if (!hwnd_) { AppLog("CreateWindowExW failed", GetLastError()); return false; }
 
+    uia_.Init(hwnd_, L"PulseIsland", L"PulseIslandRoot", UIA_PaneControlTypeId, WM_APP + 211);
     msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     PositionWindowOnMonitor(store_.GetSettings().monitorIndex);
     if (!renderer_.Init(hwnd_, dpiScale_)) { AppLog("renderer_.Init failed"); return false; }
@@ -254,7 +211,7 @@ bool PulseIslandApp::Init(HINSTANCE hInst) {
     {
         char msg[256];
         snprintf(msg, sizeof(msg), "Init done: pos=(%d,%d) size=(%d,%d) dpi=%.2f monitorX=(%d-%d)",
-                 currentWinX_, baseY_, physW_, physW_, dpiScale_, monLeft_, monRight_);
+                 currentWinX_, baseY_, physW_, static_cast<int>(IslandRenderer::STAGE_H * dpiScale_), dpiScale_, monLeft_, monRight_);
         AppLog(msg);
     }
     Tick();
@@ -579,24 +536,29 @@ void PulseIslandApp::ShowTrayMenu() {
 
 // Context menu integration for "Add to Shelf"
 void PulseIslandApp::RegisterContextMenu() {
-    // Register context menu handler in Windows registry
-    HKEY hk;
-    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, L"*\\shell\\PulseIslandAddToShelf", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
-        RegSetValueExW(hk, L"MUIVerb", 0, REG_SZ, reinterpret_cast<const BYTE*>(L"Add to PulseIsland Shelf"), 44);
-        RegSetValueExW(hk, L"Icon", 0, REG_SZ, reinterpret_cast<const BYTE*>(L"pulseisland.exe,0"), 40);
+    wchar_t exePath[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    HKEY hk = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\PulseIslandAddToShelf",
+                        0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+        const wchar_t kVerb[] = L"Add to PulseIsland Shelf";
+        RegSetValueExW(hk, L"MUIVerb", 0, REG_SZ, reinterpret_cast<const BYTE*>(kVerb), sizeof(kVerb));
+        std::wstring icon = std::wstring(exePath) + L",0";
+        RegSetValueExW(hk, L"Icon", 0, REG_SZ, reinterpret_cast<const BYTE*>(icon.c_str()),
+                       static_cast<DWORD>((icon.size() + 1) * sizeof(wchar_t)));
         RegCloseKey(hk);
     }
-    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, L"*\\shell\\PulseIslandAddToShelf\\command", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
-        wchar_t exePath[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\PulseIslandAddToShelf\\command",
+                        0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
         std::wstring cmd = std::wstring(L"\"") + exePath + L"\" --add-to-shelf \"%1\"";
-        RegSetValueExW(hk, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()), static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
+        RegSetValueExW(hk, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()),
+                       static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
         RegCloseKey(hk);
     }
 }
 
 void PulseIslandApp::UnregisterContextMenu() {
-    RegDeleteTreeW(HKEY_CLASSES_ROOT, L"*\\shell\\PulseIslandAddToShelf");
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\PulseIslandAddToShelf");
 }
 
 void PulseIslandApp::AddShelfFile(const std::wstring& file) {
@@ -615,10 +577,51 @@ int PulseIslandApp::Run() {
 
 void PulseIslandApp::RefreshPulseWallTheme() {
     auto now = std::chrono::steady_clock::now();
-    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPwCheck_).count() < 1200 && hasPulseWallTheme_) {
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPwCheck_).count() < 120 && hasPulseWallTheme_) {
         return;
     }
     lastPwCheck_ = now;
+
+    // 1. Prefer live_theme.dat while PulseWall is running so taskbar and island always match 1:1
+    HWND pwWnd = FindWindowW(L"PulseWallDockWnd", nullptr);
+    if (pwWnd) {
+        std::wstring livePath = ExpandEnvW(L"%LOCALAPPDATA%\\PulseWall\\live_theme.dat");
+        WIN32_FILE_ATTRIBUTE_DATA lfad{};
+        if (GetFileAttributesExW(livePath.c_str(), GetFileExInfoStandard, &lfad)) {
+            if (liveThemeSynced_ &&
+                lfad.ftLastWriteTime.dwLowDateTime == lastLiveThemeMtime_.dwLowDateTime &&
+                lfad.ftLastWriteTime.dwHighDateTime == lastLiveThemeMtime_.dwHighDateTime) {
+                return;
+            }
+            lastLiveThemeMtime_ = lfad.ftLastWriteTime;
+            std::ifstream lin(WideToUtf8(livePath), std::ios::binary);
+            if (lin.is_open()) {
+                std::string lline;
+                int lStyle = -1, lPlay = 0;
+                uint32_t pHex = 0, sHex = 0;
+                bool hasP = false, hasS = false;
+                while (std::getline(lin, lline)) {
+                    if (!lline.empty() && lline.back() == '\r') lline.pop_back();
+                    if (lline.rfind("style=", 0) == 0) lStyle = std::clamp(atoi(lline.c_str() + 6), 0, 12);
+                    else if (lline.rfind("playing=", 0) == 0) lPlay = atoi(lline.c_str() + 8);
+                    else if (lline.rfind("prim=", 0) == 0) { pHex = static_cast<uint32_t>(strtoul(lline.c_str() + 5, nullptr, 16)); hasP = true; }
+                    else if (lline.rfind("sec=", 0) == 0) { sHex = static_cast<uint32_t>(strtoul(lline.c_str() + 4, nullptr, 16)); hasS = true; }
+                }
+                if (lStyle >= 0 && hasP && hasS) {
+                    hasPulseWallTheme_ = true;
+                    pulseWallStyle_ = lStyle;
+                    pulseWallPrim_ = D2D1::ColorF(((pHex >> 16) & 0xFF) / 255.0f, ((pHex >> 8) & 0xFF) / 255.0f, (pHex & 0xFF) / 255.0f, 1.0f);
+                    pulseWallSec_ = D2D1::ColorF(((sHex >> 16) & 0xFF) / 255.0f, ((sHex >> 8) & 0xFF) / 255.0f, (sHex & 0xFF) / 255.0f, 1.0f);
+                    liveThemeSynced_ = true;
+                    liveThemePlaying_ = (lPlay != 0);
+                    return;
+                }
+            }
+        }
+    }
+    liveThemeSynced_ = false;
+    liveThemePlaying_ = false;
+
     std::wstring cfgPath = ExpandEnvW(L"%LOCALAPPDATA%\\PulseWall\\config.dat");
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (!GetFileAttributesExW(cfgPath.c_str(), GetFileExInfoStandard, &fad)) {
@@ -652,6 +655,60 @@ void PulseIslandApp::RefreshPulseWallTheme() {
             pulseWallPrim_ = p1;
             pulseWallSec_ = p2;
         }
+    }
+}
+
+static void DescribeHitZone(const HitZone& hz, bool expanded, std::wstring& outName, std::wstring& outAutoId) {
+    switch (hz.action) {
+        case HitAction::SelectTab: {
+            static constexpr const wchar_t* kTabs[] = {L"Now", L"Media", L"System", L"Shelf", L"Clipboard", L"Timers", L"Notes"};
+            int idx = (hz.payload >= 0 && hz.payload < 7) ? hz.payload : 0;
+            outName = std::wstring(kTabs[idx]) + L" Tab";
+            outAutoId = L"Tab_" + std::to_wstring(idx);
+            return;
+        }
+        case HitAction::ToggleExpand: outName = expanded ? L"Collapse Island" : L"Expand Island"; outAutoId = L"ToggleExpand"; return;
+        case HitAction::MediaPrev: outName = L"Previous Track"; outAutoId = L"MediaPrev"; return;
+        case HitAction::MediaPlayPause: outName = L"Play or Pause"; outAutoId = L"MediaPlayPause"; return;
+        case HitAction::MediaNext: outName = L"Next Track"; outAutoId = L"MediaNext"; return;
+        case HitAction::MediaMute: outName = L"Mute Volume"; outAutoId = L"MediaMute"; return;
+        case HitAction::MediaSeek: outName = L"Seek Track"; outAutoId = L"MediaSeek"; return;
+        case HitAction::VolumeBar: outName = L"Volume Slider"; outAutoId = L"VolumeBar"; return;
+        case HitAction::MicToggle: outName = L"Toggle Microphone"; outAutoId = L"MicToggle"; return;
+        case HitAction::CycleOutput: outName = L"Switch Audio Output"; outAutoId = L"CycleOutput"; return;
+        case HitAction::ToggleLyrics: outName = L"Toggle Lyrics"; outAutoId = L"ToggleLyrics"; return;
+        case HitAction::ToggleMirror: outName = L"Toggle Camera Mirror"; outAutoId = L"ToggleMirror"; return;
+        case HitAction::QuickAction: outName = L"Quick Action"; outAutoId = L"QuickAction_" + std::to_wstring(hz.payload); return;
+        case HitAction::ToggleTodo: outName = L"Toggle To-Do"; outAutoId = L"ToggleTodo_" + std::to_wstring(hz.payload); return;
+        case HitAction::DeleteTodo: outName = L"Delete To-Do"; outAutoId = L"DeleteTodo_" + std::to_wstring(hz.payload); return;
+        case HitAction::AddTodoFromClip: outName = L"Add To-Do From Clipboard"; outAutoId = L"AddTodoFromClip"; return;
+        case HitAction::EditTodoStart: outName = L"New To-Do"; outAutoId = L"EditTodoStart"; return;
+        case HitAction::EditNoteStart: outName = L"Edit Quick Note"; outAutoId = L"EditNoteStart"; return;
+        case HitAction::PasteNoteFromClip: outName = L"Paste Clipboard to Note"; outAutoId = L"PasteNoteFromClip"; return;
+        case HitAction::ShelfOpen: outName = L"Open Shelf Item"; outAutoId = L"ShelfOpen_" + std::to_wstring(hz.payload); return;
+        case HitAction::ShelfCopyPath: outName = L"Copy Shelf Item"; outAutoId = L"ShelfCopy_" + std::to_wstring(hz.payload); return;
+        case HitAction::ShelfConvert: outName = L"Convert Image"; outAutoId = L"ShelfConvert_" + std::to_wstring(hz.payload); return;
+        case HitAction::ShelfExportPdf: outName = L"Export Shelf to PDF"; outAutoId = L"ShelfExportPdf"; return;
+        case HitAction::ShelfRemove: outName = L"Remove Shelf Item"; outAutoId = L"ShelfRemove_" + std::to_wstring(hz.payload); return;
+        case HitAction::ShelfPasteImg: outName = L"Paste Image to Shelf"; outAutoId = L"ShelfPasteImg"; return;
+        case HitAction::ShelfFilterType: outName = L"Filter Shelf"; outAutoId = L"ShelfFilter_" + std::to_wstring(hz.payload); return;
+        case HitAction::ShelfTogglePhone: outName = L"Toggle Phone Drop Server"; outAutoId = L"ShelfTogglePhone"; return;
+        case HitAction::ShelfClear: outName = L"Clear Shelf"; outAutoId = L"ShelfClear"; return;
+        case HitAction::RefreshWeather: outName = L"Refresh Weather"; outAutoId = L"RefreshWeather"; return;
+        case HitAction::SystemSubTab: outName = (hz.payload == 1) ? L"Ports Subtab" : L"Telemetry Subtab"; outAutoId = L"SystemSubTab_" + std::to_wstring(hz.payload); return;
+        case HitAction::SystemPingNow: outName = L"Ping Network"; outAutoId = L"SystemPingNow"; return;
+        case HitAction::DevPortOpen: outName = L"Open Port in Browser"; outAutoId = L"DevPortOpen_" + std::to_wstring(hz.payload); return;
+        case HitAction::DevPortKill: outName = L"Terminate Process"; outAutoId = L"DevPortKill_" + std::to_wstring(hz.payload); return;
+        case HitAction::ClipCopy: outName = L"Copy Clipboard Entry"; outAutoId = L"ClipCopy_" + std::to_wstring(hz.payload); return;
+        case HitAction::ClipTranslate: outName = L"Translate Clipboard Entry"; outAutoId = L"ClipTranslate_" + std::to_wstring(hz.payload); return;
+        case HitAction::ClipClear: outName = L"Clear Clipboard History"; outAutoId = L"ClipClear"; return;
+        case HitAction::TimerPreset: outName = L"Timer Preset"; outAutoId = L"TimerPreset_" + std::to_wstring(hz.payload); return;
+        case HitAction::TimerStartPause: outName = L"Start or Pause Timer"; outAutoId = L"TimerStartPause"; return;
+        case HitAction::TimerReset: outName = L"Reset Timer"; outAutoId = L"TimerReset"; return;
+        case HitAction::TimerAdjust: outName = (hz.payload >= 0) ? L"Add One Minute" : L"Subtract One Minute"; outAutoId = L"TimerAdjust"; return;
+        case HitAction::MediaShuffle: outName = L"Toggle Shuffle"; outAutoId = L"MediaShuffle"; return;
+        case HitAction::MediaRepeat: outName = L"Toggle Repeat"; outAutoId = L"MediaRepeat"; return;
+        default: outName = L"Island Control"; outAutoId = L"Control_" + std::to_wstring(static_cast<int>(hz.action)); return;
     }
 }
 
@@ -727,7 +784,7 @@ void PulseIslandApp::Tick() {
             }
             if (!found) {
                 wchar_t msg[128];
-                swprintf_s(msg, L"%s connected • %d%%", cur.name.c_str(), cur.percent);
+                swprintf_s(msg, L"%s connected (%d%%)", cur.name.c_str(), cur.percent);
                 btToastText_ = msg;
                 btToast_ = 2.4f;
                 EnsureFastTimer();
@@ -742,22 +799,28 @@ void PulseIslandApp::Tick() {
         prevBt_ = stats.btBatteries;
     }
 
-    // True fullscreen detection — hide the entire dock window during fullscreen apps
-    bool fsActive = stats.fullscreenAppActive && !userWantsVisible_;
-    static bool wasFullscreen = false;
-    if (fsActive && !wasFullscreen) {
-        // Entering fullscreen — completely hide the dock window
-        ShowWindow(hwnd_, SW_HIDE);
-    } else if (!fsActive && wasFullscreen) {
-        // Exiting fullscreen — restore the dock window
-        ShowWindow(hwnd_, SW_SHOWNA);
-        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_SHOWWINDOW);
+    // Collapse and clear manual visibility pin whenever a new fullscreen session begins
+    static bool prevRawFs = false;
+    if (stats.fullscreenAppActive && !prevRawFs) {
+        if (expanded_) SetExpanded(false);
+        userWantsVisible_ = false;
     }
-    wasFullscreen = fsActive;
+    prevRawFs = stats.fullscreenAppActive;
+    lastFgFsActive_ = stats.fullscreenAppActive;
 
+    // True fullscreen handling — only hide window in Hide mode (fsMode == 0), keep visible for Strip / Always On
+    bool fsActive = stats.fullscreenAppActive && !userWantsVisible_;
     bool isStrip = (fsActive && s.fsMode == 1);
     bool shouldHide = (fsActive && s.fsMode == 0);
+    static bool wasHiddenFs = false;
+    if (shouldHide && !wasHiddenFs) {
+        ShowWindow(hwnd_, SW_HIDE);
+    } else if (!shouldHide && wasHiddenFs) {
+        ShowWindow(hwnd_, SW_SHOWNA);
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    wasHiddenFs = shouldHide;
     hideSpring_.target = shouldHide ? 1.0f : 0.0f;
     // Safety: if user manually wants it visible, force hide spring to 0 so it never stays hidden
     if (userWantsVisible_) {
@@ -927,6 +990,8 @@ void PulseIslandApp::Tick() {
     model.pulseWallStyle = pulseWallStyle_;
     model.pulseWallPrim = pulseWallPrim_;
     model.pulseWallSec = pulseWallSec_;
+    model.liveThemeSynced = liveThemeSynced_;
+    model.liveThemePlaying = liveThemePlaying_;
     model.stats = std::move(stats);
     model.shelf = store_.GetShelf();
     model.clips = store_.GetClipboardHistory();
@@ -959,10 +1024,8 @@ void PulseIslandApp::Tick() {
         baseB = D2D1::ColorF(0.42f, 0.56f, 0.98f, 1.0f);
     }
 
-    // 2. Song cover colors — blend on top of base layer
-    // When music plays, song cover colors become the dominant island gradient.
-    float wantSong = (model.media.songColorsAvailable && model.media.isPlaying) ? 1.0f : 0.0f;
-    if (pwActive) wantSong *= 0.7f; // PulseWall active: song blends at 0.7f
+    // 2. Song cover colors — when PulseWall live theme is synced, liveA/liveB already reflect song cover vs wallpaper cleanly
+    float wantSong = (!model.liveThemeSynced && model.media.songColorsAvailable && model.media.isPlaying) ? 1.0f : 0.0f;
     D2D1_COLOR_F songA = baseA;
     D2D1_COLOR_F songB = baseB;
     if (wantSong > 0.0f) {
@@ -973,28 +1036,12 @@ void PulseIslandApp::Tick() {
     D2D1_COLOR_F liveA = LerpColorF(baseA, songA, songBlend_);
     D2D1_COLOR_F liveB = LerpColorF(baseB, songB, songBlend_);
 
-    // 3. Screen/video frame colors — only blend when PulseWall is NOT active
+    // Keep idle/paused/non-music strictly on wallpaper or song cover (never hijack with arbitrary app windows)
     float wantScreen = 0.0f;
-    if (!pwActive && !fsActive && model.media.dockFollowVideo && model.media.isPlaying && !model.media.isMusic) {
-        wantScreen = 0.6f;
-        HWND fg = GetForegroundWindow();
-        if (fg && fg != hwnd_ && IsWindowVisible(fg)) {
-            D2D1_COLOR_F scrA, scrB;
-            if (SampleScreenPalette(fg, scrA, scrB)) {
-                model.screenPalA = scrA;
-                model.screenPalB = scrB;
-            }
-        }
-    }
-    // Fade screen blend when not sampling
     if (wantScreen > 0.0f) {
         screenBlend_ = std::min(1.0f, screenBlend_ + 0.03f);
     } else {
         screenBlend_ = std::max(0.0f, screenBlend_ - 0.05f);
-    }
-    if (!pwActive && screenBlend_ > 0.001f) {
-        liveA = LerpColorF(liveA, model.screenPalA, screenBlend_);
-        liveB = LerpColorF(liveB, model.screenPalB, screenBlend_);
     }
 
     // Audio blend — pulses accent brightness with beat energy (always applies subtly)
@@ -1017,6 +1064,40 @@ void PulseIslandApp::Tick() {
     model.adaptiveSecondary = liveB;
 
     renderer_.Render(model);
+
+    {
+        POINT org{0, 0};
+        ClientToScreen(hwnd_, &org);
+        D2D1_RECT_F b = renderer_.GetCurrentBounds();
+        UiaRect uiaRoot{
+            static_cast<double>(org.x) + static_cast<double>(b.left * dpiScale_),
+            static_cast<double>(org.y) + static_cast<double>(b.top * dpiScale_),
+            static_cast<double>((b.right - b.left) * dpiScale_),
+            static_cast<double>((b.bottom - b.top) * dpiScale_)
+        };
+        const auto& hits = renderer_.GetHits();
+        std::vector<pulse_uia::ElementDesc> uiaItems;
+        uiaItems.reserve(hits.size());
+        int nextId = 1;
+        for (const auto& hz : hits) {
+            if (hz.action == HitAction::None || hz.rect.right <= hz.rect.left || hz.rect.bottom <= hz.rect.top) continue;
+            pulse_uia::ElementDesc d;
+            d.runtimeId = nextId++;
+            DescribeHitZone(hz, expanded_, d.name, d.automationId);
+            d.controlType = UIA_ButtonControlTypeId;
+            d.rect.left = static_cast<double>(org.x) + static_cast<double>(hz.rect.left * dpiScale_);
+            d.rect.top = static_cast<double>(org.y) + static_cast<double>(hz.rect.top * dpiScale_);
+            d.rect.width = static_cast<double>((hz.rect.right - hz.rect.left) * dpiScale_);
+            d.rect.height = static_cast<double>((hz.rect.bottom - hz.rect.top) * dpiScale_);
+            d.invocable = true;
+            d.tagA = static_cast<int>(hz.action);
+            d.tagB = hz.payload;
+            d.centerDipX = (hz.rect.left + hz.rect.right) * 0.5f;
+            d.centerDipY = (hz.rect.top + hz.rect.bottom) * 0.5f;
+            uiaItems.push_back(std::move(d));
+        }
+        uia_.UpdateSnapshot(uiaRoot, std::move(uiaItems));
+    }
 
     bool needFast = expMoving || hideMoving || tuckMoving || hovMoving || dodgeMoving ||
                     cwMoving || chMoving || tabPillMoving || tabSlideMoving ||
@@ -1490,7 +1571,16 @@ void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
             auto s = store_.GetSettings();
             s.showDesktopIcons = !s.showDesktopIcons;
             store_.UpdateSettings(s);
+            SetDesktopIconsVisible(s.showDesktopIcons);
             ShowToast(s.showDesktopIcons ? L"Desktop Icons: ON" : L"Desktop Icons: OFF");
+            break;
+        }
+        case HitAction::ShelfFilterType: {
+            auto s = store_.GetSettings();
+            s.shelfFilterType = std::clamp(hz.payload, 0, 2);
+            store_.UpdateSettings(s);
+            static const wchar_t* kFilterLbl[] = {L"Shelf: All", L"Shelf: Images", L"Shelf: Files"};
+            ShowToast(kFilterLbl[s.shelfFilterType]);
             break;
         }
         case HitAction::ShelfDragOut:
@@ -1526,11 +1616,35 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     switch (msg) {
+        case WM_GETOBJECT:
+            if (static_cast<long>(lp) == static_cast<long>(UiaRootObjectId)) {
+                return uia_.HandleGetObject(hwnd, wp, lp);
+            }
+            break;
+        case WM_APP + 211: {
+            pulse_uia::ElementDesc d;
+            if (uia_.FindByRuntimeId(static_cast<int>(wp), d)) {
+                HitZone hz{};
+                hz.action = static_cast<HitAction>(d.tagA);
+                hz.payload = d.tagB;
+                POINT org{0, 0};
+                ClientToScreen(hwnd_, &org);
+                hz.rect.left = static_cast<float>((d.rect.left - org.x) / dpiScale_);
+                hz.rect.top = static_cast<float>((d.rect.top - org.y) / dpiScale_);
+                hz.rect.right = static_cast<float>((d.rect.left + d.rect.width - org.x) / dpiScale_);
+                hz.rect.bottom = static_cast<float>((d.rect.top + d.rect.height - org.y) / dpiScale_);
+                HandleHit(hz, d.centerDipX);
+                Tick();
+            }
+            return 0;
+        }
         case WM_TIMER:
             if (wp == TIMER_IDLE) weather_.Refresh(false);
             if (wp == TIMER_FG) {
                 bool activeNow = (store_.GetSettings().posMode == 0) && CheckBrowserDodgeActive();
-                if (std::fabs(ComputeTargetDodgeDip() - dodgeSpring_.target) > 1.0f || activeNow != browserTucked_) {
+                bool fsNow = sensors_.GetSnapshot().fullscreenAppActive;
+                if (fsNow != lastFgFsActive_ ||
+                    std::fabs(ComputeTargetDodgeDip() - dodgeSpring_.target) > 1.0f || activeNow != browserTucked_) {
                     EnsureFastTimer();
                     Tick();
                 }
@@ -1552,11 +1666,7 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 auto s = store_.GetSettings();
                 s.showDesktopIcons = !s.showDesktopIcons;
                 store_.UpdateSettings(s);
-                // Toggle desktop icons visibility
-                HWND progman = FindWindowW(L"Progman", nullptr);
-                if (progman) {
-                    SendMessageW(progman, 0x052C, s.showDesktopIcons ? 1 : 0, 0);
-                }
+                SetDesktopIconsVisible(s.showDesktopIcons);
                 ShowToast(s.showDesktopIcons ? L"Desktop Icons: ON" : L"Desktop Icons: OFF");
                 Tick();
             }
@@ -1805,7 +1915,7 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case CMD_TRAY_OPEN: SetExpanded(!expanded_); break;
                 case CMD_TRAY_THEME: {
                     auto s = store_.GetSettings();
-                    s.themeIndex = (s.themeIndex + 1) % 5;
+                    s.themeIndex = (s.themeIndex + 1) % 11;
                     store_.UpdateSettings(s);
                     Tick();
                     break;
@@ -1846,6 +1956,7 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
 
         case WM_DESTROY:
+            uia_.Shutdown();
             PostQuitMessage(0);
             return 0;
     }

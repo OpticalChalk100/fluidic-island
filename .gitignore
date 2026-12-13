@@ -1,0 +1,7 @@
+build/
+releases/
+.claude/
+*.o
+*.res
+*.log
+*.tmp
