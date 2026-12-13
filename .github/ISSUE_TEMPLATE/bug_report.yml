@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a bug, media sync glitch, or fullscreen behavior issue in PulseIsland
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for testing PulseIsland! Fill out the details below so we can track it down quickly.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      placeholder: e.g., Track title paused, pill clipped on secondary monitor, etc.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Install via Setup or Portable ZIP
+        2. Play media in Spotify / Brave...
+        3. Open Shelf / System tab...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PulseIsland Version
+      placeholder: v1.0.0 (Installer / Portable)
+    validations:
+      required: true
+  - type: input
+    id: os-dpi
+    attributes:
+      label: Windows Version & Display Scaling
+      placeholder: e.g., Windows 11 24H2, 1920x1080 @ 125% DPI
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or Startup Log (Optional)
+      description: You can check logs in %LOCALAPPDATA%\PulseIsland\startup.log (strip any personal notes before attaching).
