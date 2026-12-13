@@ -1,8 +1,11 @@
 $ErrorActionPreference = 'Stop'
-$clang = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\MartinStorsjo.LLVM-MinGW*" -Recurse -Filter clang++.exe | Select-Object -First 1).FullName
-if (-not $clang) { throw "clang++.exe not found" }
-$windres = Join-Path (Split-Path $clang) "windres.exe"
-if (-not (Test-Path $windres)) { throw "windres.exe not found" }
+$clang = (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\MartinStorsjo.LLVM-MinGW*" -Recurse -Filter clang++.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+if (-not $clang) { $clang = (Get-Command clang++.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
+if (-not $clang) { throw "clang++.exe (LLVM-MinGW UCRT) not found" }
+$clangDir = Split-Path $clang
+$windres = Join-Path $clangDir "windres.exe"
+if (-not (Test-Path $windres)) { $windres = Join-Path $clangDir "llvm-windres.exe" }
+if (-not (Test-Path $windres)) { throw "windres.exe / llvm-windres.exe not found" }
 
 New-Item -ItemType Directory -Path "$PSScriptRoot\build" -Force | Out-Null
 $resObj = "$PSScriptRoot\build\resource.o"

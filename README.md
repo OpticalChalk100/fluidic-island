@@ -1,49 +1,94 @@
+<div align="center">
+
+<img src="assets/hero-preview.png" alt="PulseIsland Hero Preview" width="100%" />
+
 # PulseIsland
 
-A lightweight pure-native **Win32 + Direct2D + DirectWrite** Dynamic Island for Windows 10/11 (x64) with zero browser/WebView2 or .NET runtime dependencies.
+**Ultra-lightweight pure-native C++20 Dynamic Island for Windows 10 / 11**
 
-## Features
-- **Tiny Standalone Binary:** ~1.27 MB `PulseIsland.exe`, ~15 MB RAM, built cleanly with only standard Windows system DLLs.
-- **Collapsed Notch / Pill:** Live clock, playing track + cover art thumbnail + 6-band beat equalizer, active timer badge, CPU/Battery indicator, scroll wheel for System Volume with HUD toast.
-- **7 Built-in Interactive Pages** (`Ctrl+Alt+Space`, hover, or scroll wheel when open):
-  1. **Now:** Live clock, weather, quick shortcuts, active telemetry & live controls.
-  2. **Media:** Windows GSMTC integration (Spotify, Brave/Chrome/Edge, VLC, Apple Music, etc.) with album art, scrubbable timeline, Play/Pause/Prev/Next, volume slider & audio output switcher.
-  3. **System:** Live CPU & Network sparklines, RAM gauge, battery/AC status, Bluetooth device batteries, active ports & ping monitor.
-  4. **Shelf:** Drag-and-drop files or paste images from Clipboard; filter (`All` / `IMG` / `FILE`), PNG/JPG convert, PDF export, drag-out, phone Wi-Fi QR drop, or Explorer `"Add to PulseIsland Shelf"` right-click menu.
-  5. **Clip:** Automatic clipboard history (last 20 items) with one-click copy, URL open, and quick translate.
-  6. **Timers:** Focus/countdown presets, Stopwatch, `+1/-1 min` adjust, live pill countdown.
-  7. **Notes & Settings:** Persistent To-Dos, scratchpad, 11 themes (`Liquid Glass`..`Nature`), Docked Notch vs Floating Pill, Fullscreen behavior, display selection, and quick toggles.
-- **Smart Fullscreen Auto-Hide:** Matches **PulseWall**'s detection cleanly to hide during VLC, fullscreen games, and YouTube/F11 playback in Chromium browsers (Brave/Chrome/Edge).
-- **Live Theme Sync:** Automatically mirrors **PulseWall**'s wallpaper palette when paused/idle and blends to the playing song's cover art colors when music plays.
+Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET overhead (`~1.29 MB` single `.exe`).
 
-## Installation (Any Windows 10/11 x64 Laptop)
-No external runtimes, VC++ redistributables, or MinGW DLLs required.
+[![Windows CI](https://github.com/OpticalChalk100/pulse-island/actions/workflows/build.yml/badge.svg)](https://github.com/OpticalChalk100/pulse-island/actions/workflows/build.yml)
+[![Latest Release](https://img.shields.io/github/v/release/OpticalChalk100/pulse-island?label=Release&color=E6B441)](https://github.com/OpticalChalk100/pulse-island/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/OpticalChalk100/pulse-island/total?color=38ADEB)](https://github.com/OpticalChalk100/pulse-island/releases)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D4)
+![C++20](https://img.shields.io/badge/Built%20with-C%2B%2B20%20%2F%20Direct2D%20%2F%20UIA-659BD3)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+[**Download Installer (.exe)**](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-Setup-1.0.0.exe) ·
+[**Download Portable (.zip)**](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-v1.0.0-win64-portable.zip) ·
+[**Download Full Suite Bundle**](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseSuite-v1.0.0-win64.zip)
+
+</div>
+
+---
+
+## Live Interactive Pages
+
+<div align="center">
+  <img src="assets/preview-media.png" alt="PulseIsland Media Player Preview" width="49%" />
+  <img src="assets/preview-system.png" alt="PulseIsland System Telemetry Preview" width="49%" />
+</div>
+
+- **Collapsed Notch / Pill:** Live clock, playing track with album art thumbnail + 6-band beat equalizer, active timer readout, CPU/Battery indicator, and scroll wheel volume adjustment with OSD toast.
+- **7 Built-in Interactive Pages** (`Ctrl+Alt+Space` or click pill):
+  1. **Now:** Clock, weather, quick actions, and live controls.
+  2. **Media:** Windows SMTC integration (Spotify, Brave/Chrome/Edge, VLC, Apple Music, etc.) with album art, scrubbable seek bar, transport controls, lyrics lookup, and audio output device switcher.
+  3. **System:** Live CPU & Network sparklines, RAM gauge, laptop & Bluetooth device batteries, local dev port monitor, and network ping.
+  4. **Shelf:** Drag-and-drop file tray & clipboard image stash, PNG/JPG converter, PDF export, Explorer context menu integration, and token-authenticated QR local phone file drop.
+  5. **Clip:** Automatic 20-entry clipboard history with one-click copy, URL launch, and quick translate.
+  6. **Timers:** Countdown presets, stopwatch mode, and `+1/-1 min` live controls.
+  7. **Notes & Settings:** Persistent to-dos, quick scratchpad, 11 themes (`Liquid Glass` through `Nature`), docked notch vs floating pill, fullscreen rules, and multi-monitor positioning.
+
+---
+
+## Smart Integration & Accessibility
+
+- **Synced With PulseWall:** Pair with [**PulseWall**](https://github.com/OpticalChalk100/pulse-wall) (`PulseSuite-v1.0.0-win64.zip`) so PulseIsland and PulseDock share identical wallpaper colors at rest and pulse in unison with album cover colors when music plays.
+- **Accurate Fullscreen Hiding:** Automatically hides or switches to a slim telemetry strip during fullscreen games, VLC playback, and browser YouTube/F11 fullscreen (Brave, Chrome, Edge).
+- **Native Windows UI Automation:** Exposes live controls, tab strip items, and `InvokePattern` actions through `WM_GETOBJECT` for screen readers and desktop automation tools.
+- **Security Hardened:** Token-protected QR LAN transfer server with strict path sanitization, bounded socket/HTTP timeouts, and no plaintext credential files.
+
+---
+
+## Installation
+
+> **Windows SmartScreen Note:** Because open-source builds are not yet signed with a paid commercial certificate, Microsoft Defender SmartScreen may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, or verify your file hash against [`SHA256SUMS.txt`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/SHA256SUMS.txt).
 
 ### Option 1: Installer (Recommended)
-1. Download `PulseIsland-Setup-1.0.0.exe` from the `releases` folder.
-2. Run the installer (no Administrator rights required).
-3. PulseIsland appears cleanly at the top center of your screen—click or press `Ctrl+Alt+Space` to expand.
+1. Download [`PulseIsland-Setup-1.0.0.exe`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-Setup-1.0.0.exe).
+2. Run it (installs per-user into `%LOCALAPPDATA%\PulseIslandApp`, no Administrator rights required).
+3. Press **`Ctrl+Alt+Space`** or click the top notch pill to open.
 
 ### Option 2: Portable ZIP
-1. Download `PulseIsland-v1.0.0-win64-portable.zip` (or `PulseSuite-v1.0.0-win64.zip` with PulseWall included).
+1. Download [`PulseIsland-v1.0.0-win64-portable.zip`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-v1.0.0-win64-portable.zip) (or [`PulseSuite-v1.0.0-win64.zip`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseSuite-v1.0.0-win64.zip)).
 2. Extract anywhere and double-click `PulseIsland.exe`.
 
-## Controls
+---
 
-| Action | Shortcut |
-|--------|----------|
-| Toggle Island | `Ctrl+Alt+Space` or click pill |
-| Mic Mute | `Ctrl+Alt+M` |
-| Desktop Icons Toggle | `Ctrl+Alt+I` |
-| System Volume (over pill) | Scroll wheel |
-| Next/Prev Track | `Ctrl+Scroll` or Media keys |
+## Shortcuts & Controls
+
+| Action | Control |
+|---|---|
+| Expand / Collapse Island | `Ctrl+Alt+Space` or click pill |
+| Toggle Microphone Mute | `Ctrl+Alt+M` |
+| Toggle Desktop Icons | `Ctrl+Alt+I` |
+| Adjust System Volume | Scroll wheel over collapsed pill |
+| Next / Previous Track | `Ctrl+Scroll` or Media keys |
+
+---
 
 ## Build from Source
-Requires LLVM-MinGW UCRT (`MartinStorsjo.LLVM-MinGW.UCRT`):
+
+Requires **LLVM-MinGW UCRT (`x86_64`)**:
+
 ```powershell
+winget install MartinStorsjo.LLVM-MinGW.UCRT
 .\build.ps1
 ```
-Output: `build\PulseIsland.exe`
+
+Outputs `build\PulseIsland.exe`.
 
 ## License
+
 MIT License — see [LICENSE](LICENSE).
