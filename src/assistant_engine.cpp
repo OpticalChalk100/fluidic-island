@@ -206,11 +206,12 @@ bool HttpPostJson(const std::wstring& host, INTERNET_PORT port, bool useHttps,
     return ok;
 }
 
-bool HttpPostMultipartAudioOpenAI(const std::wstring& apiKey, const std::vector<uint8_t>& wavBytes, std::string& outText) {
+bool HttpPostMultipartAudioCompat(const std::wstring& host, const std::wstring& path, const char* modelId,
+                                  const std::wstring& apiKey, const std::vector<uint8_t>& wavBytes, std::string& outText) {
     outText.clear();
     std::string boundary = "----FluidicIslandBoundary7f8e9a";
     std::string body;
-    body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n";
+    body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n" + std::string(modelId) + "\r\n";
     body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n";
     body.append(reinterpret_cast<const char*>(wavBytes.data()), wavBytes.size());
     body += "\r\n--" + boundary + "--\r\n";
@@ -218,10 +219,10 @@ bool HttpPostMultipartAudioOpenAI(const std::wstring& apiKey, const std::vector<
     HINTERNET hSess = WinHttpOpen(L"FluidicIsland/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
     if (!hSess) return false;
     WinHttpSetTimeouts(hSess, 5000, 8000, 15000, 25000);
-    HINTERNET hConn = WinHttpConnect(hSess, L"api.openai.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET hConn = WinHttpConnect(hSess, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
     if (!hConn) { WinHttpCloseHandle(hSess); return false; }
 
-    HINTERNET hReq = WinHttpOpenRequest(hConn, L"POST", L"/v1/audio/transcriptions", nullptr, WINHTTP_NO_REFERER,
+    HINTERNET hReq = WinHttpOpenRequest(hConn, L"POST", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     bool ok = false;
     if (hReq) {
@@ -866,7 +867,7 @@ void AssistantEngine::LoadSecretConfig() {
                 size_t p2 = (p1 != std::wstring::npos) ? wp.find(L'\n', p1 + 1) : std::wstring::npos;
                 size_t p3 = (p2 != std::wstring::npos) ? wp.find(L'\n', p2 + 1) : std::wstring::npos;
                 if (p1 != std::wstring::npos && p2 != std::wstring::npos) {
-                    int prv = std::clamp(_wtoi(wp.substr(0, p1).c_str()), 0, 3);
+                    int prv = std::clamp(_wtoi(wp.substr(0, p1).c_str()), 0, 4);
                     provider_ = static_cast<AiProvider>(prv);
                     modelName_ = wp.substr(p1 + 1, p2 - p1 - 1);
                     if (p3 != std::wstring::npos) {
@@ -882,9 +883,13 @@ void AssistantEngine::LoadSecretConfig() {
     }
     if (!loaded || apiKey_.empty()) {
         wchar_t buf[512]{};
-        if (GetEnvironmentVariableW(L"GEMINI_API_KEY", buf, 511) > 0) {
+        if (GetEnvironmentVariableW(L"GROQ_API_KEY", buf, 511) > 0) {
+            provider_ = AiProvider::Groq;
+            modelName_ = L"llama-3.1-8b-instant";
+            apiKey_ = buf;
+        } else if (GetEnvironmentVariableW(L"GEMINI_API_KEY", buf, 511) > 0) {
             provider_ = AiProvider::Gemini;
-            modelName_ = L"gemini-2.5-flash";
+            modelName_ = L"gemini-2.5-flash-lite";
             apiKey_ = buf;
         } else if (GetEnvironmentVariableW(L"OPENAI_API_KEY", buf, 511) > 0) {
             provider_ = AiProvider::OpenAI;
@@ -925,11 +930,12 @@ void AssistantEngine::SetConfig(AiProvider provider, const std::wstring& modelNa
 void AssistantEngine::CycleProvider() {
     {
         std::lock_guard<std::mutex> lk(mu_);
-        int next = (static_cast<int>(provider_) + 1) % 4;
+        int next = (static_cast<int>(provider_) + 1) % 5;
         provider_ = static_cast<AiProvider>(next);
-        if (provider_ == AiProvider::Gemini) modelName_ = L"gemini-2.5-flash";
+        if (provider_ == AiProvider::Gemini) modelName_ = L"gemini-2.5-flash-lite";
         else if (provider_ == AiProvider::OpenAI) modelName_ = L"gpt-4o-mini";
         else if (provider_ == AiProvider::Anthropic) modelName_ = L"claude-sonnet-4-20250514";
+        else if (provider_ == AiProvider::Groq) modelName_ = L"llama-3.1-8b-instant";
         else modelName_ = L"llama3.2";
     }
     SaveSecretConfig();
@@ -952,9 +958,12 @@ bool AssistantEngine::ImportKeyFromClipboard(HWND hwnd) {
     }
     AiProvider detected = provider_;
     std::wstring model = modelName_;
-    if (txt.rfind(L"AIza", 0) == 0) {
+    if (txt.rfind(L"gsk_", 0) == 0) {
+        detected = AiProvider::Groq;
+        model = L"llama-3.1-8b-instant";
+    } else if (txt.rfind(L"AIza", 0) == 0) {
         detected = AiProvider::Gemini;
-        model = L"gemini-2.5-flash";
+        model = L"gemini-2.5-flash-lite";
     } else if (txt.rfind(L"sk-ant-", 0) == 0) {
         detected = AiProvider::Anthropic;
         model = L"claude-sonnet-4-20250514";
@@ -1813,7 +1822,12 @@ void AssistantEngine::HandleAudioFinished(std::vector<int16_t> samples, bool dic
         auto wavBytes = BuildWavFromPcm16(samples, 16000);
         if (prv == AiProvider::OpenAI) {
             std::string t8;
-            if (HttpPostMultipartAudioOpenAI(key, wavBytes, t8)) transcript = TrimW(Utf8ToWide(t8));
+            if (HttpPostMultipartAudioCompat(L"api.openai.com", L"/v1/audio/transcriptions", "whisper-1", key, wavBytes, t8))
+                transcript = TrimW(Utf8ToWide(t8));
+        } else if (prv == AiProvider::Groq) {
+            std::string t8;
+            if (HttpPostMultipartAudioCompat(L"api.groq.com", L"/openai/v1/audio/transcriptions", "whisper-large-v3-turbo", key, wavBytes, t8))
+                transcript = TrimW(Utf8ToWide(t8));
         } else if (prv == AiProvider::Gemini) {
             CallAiTextOrVision(L"Transcribe this audio verbatim. Output ONLY the exact spoken words cleanly punctuated, with no commentary.",
                                L"Transcribe audio.", nullptr, nullptr, &wavBytes, "audio/wav", transcript);
@@ -1859,7 +1873,7 @@ void AssistantEngine::HandleAudioFinished(std::vector<int16_t> samples, bool dic
             std::lock_guard<std::mutex> lk(mu_);
             phase_ = AssistantPhase::Idle;
             lastPrompt_ = transcript;
-            lastReply_ = L"Heard: \"" + transcript + L"\" — Paste a Gemini/OpenAI/Claude key in AI -> Setup & Keys for full AI answers.";
+            lastReply_ = L"Heard: \"" + transcript + L"\" — Paste a Groq/Gemini/OpenAI/Claude key in AI -> Setup & Keys for AI answers.";
             NotifyChanged();
             return;
         }
@@ -1893,7 +1907,7 @@ bool AssistantEngine::CallAiTextOrVision(const std::wstring& systemPrompt, const
     }
 
     if (prv != AiProvider::OllamaLocal && key.empty()) {
-        outResponse = L"No API key configured. Copy your Gemini/OpenAI/Anthropic key and click 'Paste Key' in AI -> Setup (local reflexes still work!).";
+        outResponse = L"No API key configured. Copy your Groq/Gemini/OpenAI/Claude key and click 'Paste Key' in AI -> Setup (local reflexes still work!).";
         return false;
     }
 
@@ -1917,15 +1931,21 @@ bool AssistantEngine::CallAiTextOrVision(const std::wstring& systemPrompt, const
             std::string txt;
             if (ExtractJsonStringField(resp, "text", txt)) outResponse = Utf8ToWide(txt);
         }
-    } else if (prv == AiProvider::OpenAI) {
+    } else if (prv == AiProvider::OpenAI || prv == AiProvider::Groq) {
+        bool hasImg = (imageBytes && !imageBytes->empty() && imageMime);
+        std::wstring activeModel = (prv == AiProvider::Groq && hasImg && model == L"llama-3.1-8b-instant")
+                                       ? L"meta-llama/llama-4-scout-17b-16e-instruct"
+                                       : model;
         std::string content = "[{\"type\":\"text\",\"text\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}";
-        if (imageBytes && !imageBytes->empty() && imageMime) {
+        if (hasImg) {
             content += ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:" + std::string(imageMime) + ";base64," + Base64Encode(imageBytes->data(), imageBytes->size()) + "\"}}";
         }
         content += "]";
-        std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(model)) + "\",\"messages\":[{\"role\":\"system\",\"content\":\"" +
+        std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(activeModel)) + "\",\"temperature\":0.2,\"messages\":[{\"role\":\"system\",\"content\":\"" +
                               JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\"},{\"role\":\"user\",\"content\":" + content + "}]}";
-        ok = HttpPostJson(L"api.openai.com", INTERNET_DEFAULT_HTTPS_PORT, true, L"/v1/chat/completions",
+        const wchar_t* host = (prv == AiProvider::Groq) ? L"api.groq.com" : L"api.openai.com";
+        const wchar_t* ep = (prv == AiProvider::Groq) ? L"/openai/v1/chat/completions" : L"/v1/chat/completions";
+        ok = HttpPostJson(host, INTERNET_DEFAULT_HTTPS_PORT, true, ep,
                           L"Authorization: Bearer " + key + L"\r\n", payload, resp, status);
         if (ok) {
             std::string txt;

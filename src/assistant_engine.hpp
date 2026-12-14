@@ -10,7 +10,8 @@ enum class AiProvider : int {
     Gemini = 0,
     OpenAI = 1,
     Anthropic = 2,
-    OllamaLocal = 3
+    OllamaLocal = 3,
+    Groq = 4
 };
 
 enum class AssistantPhase : int {
@@ -155,7 +156,7 @@ private:
 
     mutable std::mutex mu_;
     AiProvider provider_ = AiProvider::Gemini;
-    std::wstring modelName_ = L"gemini-2.5-flash";
+    std::wstring modelName_ = L"gemini-2.5-flash-lite";
     std::wstring apiKey_;
     bool handsEnabled_ = false;
     bool voiceReply_ = true;

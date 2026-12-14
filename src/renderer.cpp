@@ -2759,8 +2759,8 @@ void IslandRenderer::DrawAiTab(const RenderModel& m, const D2D1_RECT_F& body) {
         AddHit(sr, HitAction::AiSubTab, i);
     }
 
-    static const wchar_t* kPrv[] = {L"Gemini", L"OpenAI", L"Claude", L"Ollama"};
-    int pIdx = std::clamp(static_cast<int>(m.aiState.provider), 0, 3);
+    static const wchar_t* kPrv[] = {L"Gemini", L"OpenAI", L"Claude", L"Ollama", L"Groq"};
+    int pIdx = std::clamp(static_cast<int>(m.aiState.provider), 0, 4);
     D2D1_RECT_F prvPill{body.right - 140.0f, body.top, body.right, body.top + 24.0f};
     FillRoundRect(prvPill, 9.0f, pal.pillBtnBg);
     StrokeRoundRect(prvPill, 9.0f, m.aiState.hasKey ? WithAlpha(accent, 0.45f) : pal.cardBorder, 0.8f);
@@ -2992,9 +2992,9 @@ void IslandRenderer::DrawAiTab(const RenderModel& m, const D2D1_RECT_F& body) {
     DrawTextStr(L"Provider & Encrypted BYO Key (DPAPI — Zero Telemetry)", fmtMicro_,
                 {card.left + 14, card.top + 10, card.right - 14, card.top + 26}, accent);
 
-    D2D1_RECT_F pB{card.left + 14, card.top + 32, card.left + 178, card.top + 60};
-    D2D1_RECT_F kB{card.left + 186, card.top + 32, card.left + 348, card.top + 60};
-    D2D1_RECT_F hB{card.left + 356, card.top + 32, card.left + 448, card.top + 60};
+    D2D1_RECT_F pB{card.left + 14, card.top + 32, card.left + 198, card.top + 60};
+    D2D1_RECT_F kB{card.left + 206, card.top + 32, card.left + 356, card.top + 60};
+    D2D1_RECT_F hB{card.left + 364, card.top + 32, card.left + 448, card.top + 60};
     D2D1_RECT_F vB{card.left + 456, card.top + 32, card.right - 14, card.top + 60};
 
     FillRoundRect(pB, 9.0f, pal.pillBtnBg);
