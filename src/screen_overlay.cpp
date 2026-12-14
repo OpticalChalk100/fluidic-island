@@ -3,10 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 
 namespace {
 
-bool EncodeHbitmapToJpeg(HBITMAP hBmp, int w, int h, std::vector<uint8_t>& outJpeg) {
+bool EncodeHbitmapToJpeg(HBITMAP hBmp, int w, int h, std::vector<uint8_t>& outJpeg, int maxWidthPx = 0) {
     outJpeg.clear();
     if (!hBmp || w <= 0 || h <= 0) return false;
     ComPtr<IWICImagingFactory> wic;
@@ -16,6 +17,22 @@ bool EncodeHbitmapToJpeg(HBITMAP hBmp, int w, int h, std::vector<uint8_t>& outJp
     ComPtr<IWICBitmap> wicBmp;
     if (FAILED(wic->CreateBitmapFromHBITMAP(hBmp, nullptr, WICBitmapIgnoreAlpha, wicBmp.Put())) || !wicBmp)
         return false;
+
+    ComPtr<IWICBitmapScaler> scaler;
+    IWICBitmapSource* src = wicBmp.Get();
+    UINT outW = static_cast<UINT>(w);
+    UINT outH = static_cast<UINT>(h);
+    if (maxWidthPx > 0 && w > maxWidthPx) {
+        outW = static_cast<UINT>(maxWidthPx);
+        outH = std::max<UINT>(1, static_cast<UINT>(std::lround(static_cast<double>(h) * maxWidthPx / w)));
+        if (SUCCEEDED(wic->CreateBitmapScaler(scaler.Put())) && scaler &&
+            SUCCEEDED(scaler->Initialize(wicBmp.Get(), outW, outH, WICBitmapInterpolationModeFant))) {
+            src = scaler.Get();
+        } else {
+            outW = static_cast<UINT>(w);
+            outH = static_cast<UINT>(h);
+        }
+    }
 
     ComPtr<IStream> stream;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, stream.Put())) || !stream)
@@ -29,10 +46,10 @@ bool EncodeHbitmapToJpeg(HBITMAP hBmp, int w, int h, std::vector<uint8_t>& outJp
     ComPtr<IWICBitmapFrameEncode> frame;
     if (FAILED(enc->CreateNewFrame(frame.Put(), nullptr)) || !frame) return false;
     if (FAILED(frame->Initialize(nullptr))) return false;
-    if (FAILED(frame->SetSize(static_cast<UINT>(w), static_cast<UINT>(h)))) return false;
+    if (FAILED(frame->SetSize(outW, outH))) return false;
     WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
     frame->SetPixelFormat(&pf);
-    if (FAILED(frame->WriteSource(wicBmp.Get(), nullptr))) return false;
+    if (FAILED(frame->WriteSource(src, nullptr))) return false;
     if (FAILED(frame->Commit())) return false;
     if (FAILED(enc->Commit())) return false;
 
@@ -425,7 +442,7 @@ void ScreenOverlay::Render() {
     UpdateLayeredWindow(hwnd_, nullptr, &ptDst, &sz, memDc_, &ptSrc, 0, &bf, ULW_ALPHA);
 }
 
-bool ScreenOverlay::CaptureRectToJpeg(const RECT& rc, std::vector<uint8_t>& outJpeg) {
+bool ScreenOverlay::CaptureRectToJpeg(const RECT& rc, std::vector<uint8_t>& outJpeg, int maxWidthPx) {
     outJpeg.clear();
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
@@ -438,7 +455,7 @@ bool ScreenOverlay::CaptureRectToJpeg(const RECT& rc, std::vector<uint8_t>& outJ
     SelectObject(mem, old);
     DeleteDC(mem);
     ReleaseDC(nullptr, scrDc);
-    if (ok) EncodeHbitmapToJpeg(bmp, w, h, outJpeg);
+    if (ok) EncodeHbitmapToJpeg(bmp, w, h, outJpeg, maxWidthPx);
     DeleteObject(bmp);
     return !outJpeg.empty();
 }
@@ -533,6 +550,161 @@ bool ScreenOverlay::CaptureForegroundJpeg(HWND excludeIsland, std::vector<uint8_
     if (wasOv) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     if (excludeIsland) SetWindowDisplayAffinity(excludeIsland, WDA_NONE);
     return ok;
+}
+
+bool ScreenOverlay::CaptureScreenForAssistant(HWND excludeIsland, ScreenContextSnapshot& out) {
+    out = ScreenContextSnapshot{};
+    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    auto isOwnOrDesktop = [&](HWND h) {
+        if (!h) return true;
+        if (h == excludeIsland || h == hwnd_) return true;
+        wchar_t cls[96]{};
+        GetClassNameW(h, cls, 95);
+        return _wcsicmp(cls, L"FluidicIslandStageWnd") == 0 ||
+               _wcsicmp(cls, L"FluidicOverlayWnd") == 0 ||
+               _wcsicmp(cls, L"FluidicWallDockWnd") == 0 ||
+               _wcsicmp(cls, L"FluidicWallHostWnd") == 0 ||
+               _wcsicmp(cls, L"Progman") == 0 ||
+               _wcsicmp(cls, L"WorkerW") == 0 ||
+               _wcsicmp(cls, L"Shell_TrayWnd") == 0;
+    };
+
+    HWND target = GetForegroundWindow();
+    if (isOwnOrDesktop(target)) {
+        struct Ctx { HWND ex; HWND ov; HWND found; } ctx{excludeIsland, hwnd_, nullptr};
+        EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+            if (!IsWindowVisible(h) || IsIconic(h)) return TRUE;
+            auto* c = reinterpret_cast<Ctx*>(lp);
+            if (h == c->ex || h == c->ov) return TRUE;
+            wchar_t cls[96]{};
+            GetClassNameW(h, cls, 95);
+            if (_wcsicmp(cls, L"FluidicIslandStageWnd") == 0 || _wcsicmp(cls, L"FluidicOverlayWnd") == 0 ||
+                _wcsicmp(cls, L"FluidicWallDockWnd") == 0 || _wcsicmp(cls, L"FluidicWallHostWnd") == 0 ||
+                _wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0 || _wcsicmp(cls, L"Shell_TrayWnd") == 0)
+                return TRUE;
+            RECT r{};
+            if (!GetWindowRect(h, &r) || (r.right - r.left) < 160 || (r.bottom - r.top) < 120) return TRUE;
+            LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return TRUE;
+            c->found = h;
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&ctx));
+        target = ctx.found;
+    }
+
+    out.targetWindow = target;
+    if (target) {
+        wchar_t wt[256]{};
+        GetWindowTextW(target, wt, 255);
+        out.windowTitle = wt;
+        GetWindowRect(target, &out.rectPx);
+        HMONITOR mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(mon, &mi)) {
+            out.rectPx.left   = std::max(out.rectPx.left, mi.rcMonitor.left);
+            out.rectPx.top    = std::max(out.rectPx.top, mi.rcMonitor.top);
+            out.rectPx.right  = std::min(out.rectPx.right, mi.rcMonitor.right);
+            out.rectPx.bottom = std::min(out.rectPx.bottom, mi.rcMonitor.bottom);
+        }
+    } else {
+        HMONITOR mon = MonitorFromWindow(excludeIsland ? excludeIsland : GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
+        MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+        GetMonitorInfoW(mon, &mi);
+        out.rectPx = mi.rcMonitor;
+    }
+
+    ComPtr<IUIAutomation> uia;
+    if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(uia.Put()))) && uia) {
+        ComPtr<IUIAutomationElement> foc;
+        if (SUCCEEDED(uia->GetFocusedElement(foc.Put())) && foc) {
+            BOOL isPwd = FALSE;
+            if (SUCCEEDED(foc->get_CurrentIsPassword(&isPwd)) && isPwd) {
+                out.blockedPassword = true;
+            }
+        }
+
+        // Fast bounded UIA walk for clickable/editable controls on target window (<40ms)
+        if (target && !out.blockedPassword) {
+            ComPtr<IUIAutomationElement> rootEl;
+            ComPtr<IUIAutomationTreeWalker> walker;
+            if (SUCCEEDED(uia->ElementFromHandle(target, rootEl.Put())) && rootEl &&
+                SUCCEEDED(uia->get_ControlViewWalker(walker.Put())) && walker) {
+                int visited = 0;
+                int collected = 0;
+                ULONGLONG t0 = GetTickCount64();
+                auto typeLabel = [](CONTROLTYPEID ct) -> const wchar_t* {
+                    switch (ct) {
+                    case UIA_ButtonControlTypeId:      return L"Button";
+                    case UIA_HyperlinkControlTypeId:   return L"Link";
+                    case UIA_MenuItemControlTypeId:    return L"MenuItem";
+                    case UIA_TabItemControlTypeId:     return L"Tab";
+                    case UIA_EditControlTypeId:        return L"Edit";
+                    case UIA_ComboBoxControlTypeId:    return L"Combo";
+                    case UIA_CheckBoxControlTypeId:    return L"Check";
+                    case UIA_RadioButtonControlTypeId: return L"Radio";
+                    case UIA_ListItemControlTypeId:    return L"Item";
+                    default: return nullptr;
+                    }
+                };
+                std::function<void(IUIAutomationElement*, int)> dfs = [&](IUIAutomationElement* node, int depth) {
+                    if (!node || depth > 7 || visited >= 240 || collected >= 38 || (GetTickCount64() - t0) > 45ULL) return;
+                    visited++;
+
+                    CONTROLTYPEID ct = 0;
+                    node->get_CurrentControlType(&ct);
+                    const wchar_t* tl = typeLabel(ct);
+                    if (tl) {
+                        BOOL offscr = TRUE;
+                        node->get_CurrentIsOffscreen(&offscr);
+                        RECT br{};
+                        if (!offscr && SUCCEEDED(node->get_CurrentBoundingRectangle(&br)) &&
+                            br.right > br.left + 8 && br.bottom > br.top + 8 &&
+                            br.right >= out.rectPx.left && br.left <= out.rectPx.right &&
+                            br.bottom >= out.rectPx.top && br.top <= out.rectPx.bottom) {
+                            BSTR nb = nullptr;
+                            std::wstring nm;
+                            if (SUCCEEDED(node->get_CurrentName(&nb)) && nb) { nm = nb; SysFreeString(nb); }
+                            if (!nm.empty()) {
+                                if (nm.size() > 42) nm = nm.substr(0, 42) + L"...";
+                                for (wchar_t& ch : nm) if (ch == L'\r' || ch == L'\n' || ch == L'|') ch = L' ';
+                                LONG cx = (br.left + br.right) / 2;
+                                LONG cy = (br.top + br.bottom) / 2;
+                                out.controlsSummary += L"- \"" + nm + L"\" | " + tl + L" | " +
+                                                       std::to_wstring(cx) + L"," + std::to_wstring(cy) + L"\n";
+                                collected++;
+                            }
+                        }
+                    }
+
+                    ComPtr<IUIAutomationElement> child;
+                    if (SUCCEEDED(walker->GetFirstChildElement(node, child.Put()))) {
+                        while (child && visited < 240 && collected < 38 && (GetTickCount64() - t0) <= 45ULL) {
+                            dfs(child.Get(), depth + 1);
+                            ComPtr<IUIAutomationElement> next;
+                            if (FAILED(walker->GetNextSiblingElement(child.Get(), next.Put()))) break;
+                            child = std::move(next);
+                        }
+                    }
+                };
+                dfs(rootEl.Get(), 0);
+            }
+        }
+    }
+
+    if (!out.blockedPassword) {
+        if (excludeIsland) SetWindowDisplayAffinity(excludeIsland, WDA_EXCLUDEFROMCAPTURE);
+        bool wasOv = hwnd_ && IsWindowVisible(hwnd_);
+        if (wasOv) ShowWindow(hwnd_, SW_HIDE);
+
+        out.ok = CaptureRectToJpeg(out.rectPx, out.jpegBytes, 960);
+
+        if (wasOv) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+        if (excludeIsland) SetWindowDisplayAffinity(excludeIsland, WDA_NONE);
+    }
+
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+    return out.ok || !out.controlsSummary.empty();
 }
 
 bool ScreenOverlay::IsFocusedElementEditable(bool& outIsPassword, HWND& outFgHwnd) {

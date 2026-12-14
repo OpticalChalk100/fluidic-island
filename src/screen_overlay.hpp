@@ -17,6 +17,16 @@ struct RedPenMark {
     std::wstring note;
 };
 
+struct ScreenContextSnapshot {
+    bool ok = false;
+    bool blockedPassword = false;
+    HWND targetWindow = nullptr;
+    std::wstring windowTitle;
+    RECT rectPx{};
+    std::wstring controlsSummary;
+    std::vector<uint8_t> jpegBytes;
+};
+
 class ScreenOverlay {
 public:
     ScreenOverlay();
@@ -41,13 +51,14 @@ public:
     // Safe capture helpers with UIA password-field protection
     bool InspectAndCapturePoint(POINT cursorPx, HWND excludeIsland, PointInspection& out);
     bool CaptureForegroundJpeg(HWND excludeIsland, std::vector<uint8_t>& outJpeg, RECT& outRectPx, bool& outBlockedPassword);
+    bool CaptureScreenForAssistant(HWND excludeIsland, ScreenContextSnapshot& out);
     static bool IsFocusedElementEditable(bool& outIsPassword, HWND& outFgHwnd);
 
 private:
     static LRESULT CALLBACK WndProcStatic(HWND h, UINT m, WPARAM wp, LPARAM lp);
     bool EnsureRenderSurface(int w, int h);
     void Render();
-    static bool CaptureRectToJpeg(const RECT& rc, std::vector<uint8_t>& outJpeg);
+    static bool CaptureRectToJpeg(const RECT& rc, std::vector<uint8_t>& outJpeg, int maxWidthPx = 0);
 
     HINSTANCE hInst_ = nullptr;
     HWND hwnd_ = nullptr;

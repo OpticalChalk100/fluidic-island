@@ -2136,24 +2136,27 @@ bool AssistantEngine::CallAiTextOrVision(const std::wstring& systemPrompt, const
         std::wstring activeModel = (prv == AiProvider::Groq && model == L"llama-3.1-8b-instant")
                                        ? L"qwen/qwen3.8-27b"
                                        : model;
-        std::string content = "[{\"type\":\"text\",\"text\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}";
-        if (hasImg) {
-            content += ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:" + std::string(imageMime) + ";base64," + Base64Encode(imageBytes->data(), imageBytes->size()) + "\"}}";
-        }
-        content += "]";
-        auto sendOpenAiCompat = [&](const std::wstring& useModel, const char* extraJson) {
+        auto sendOpenAiCompat = [&](const std::wstring& useModel, bool allowImage, const char* extraJson) {
+            std::string c = "[{\"type\":\"text\",\"text\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}";
+            if (allowImage && hasImg) {
+                c += ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:" + std::string(imageMime) + ";base64," + Base64Encode(imageBytes->data(), imageBytes->size()) + "\"}}";
+            }
+            c += "]";
             std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(useModel)) +
                                   "\",\"temperature\":0.2,\"max_tokens\":380" + std::string(extraJson) +
                                   ",\"messages\":[{\"role\":\"system\",\"content\":\"" +
-                                  JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\"},{\"role\":\"user\",\"content\":" + content + "}]}";
+                                  JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\"},{\"role\":\"user\",\"content\":" + c + "}]}";
             const wchar_t* host = (prv == AiProvider::Groq) ? L"api.groq.com" : L"api.openai.com";
             const wchar_t* ep = (prv == AiProvider::Groq) ? L"/openai/v1/chat/completions" : L"/v1/chat/completions";
             return HttpPostJson(host, INTERNET_DEFAULT_HTTPS_PORT, true, ep,
                                 L"Authorization: Bearer " + key + L"\r\n", payload, resp, status);
         };
-        ok = sendOpenAiCompat(activeModel, "");
-        if (!ok && prv == AiProvider::Groq && !hasImg && (status == 404 || status == 429) && activeModel != L"openai/gpt-oss-20b") {
-            ok = sendOpenAiCompat(L"openai/gpt-oss-20b", ",\"reasoning_effort\":\"low\"");
+        ok = sendOpenAiCompat(activeModel, hasImg, "");
+        if (!ok && prv == AiProvider::Groq && hasImg && (status == 413 || status == 429)) {
+            ok = sendOpenAiCompat(activeModel, false, "");
+        }
+        if (!ok && prv == AiProvider::Groq && (status == 404 || status == 429) && activeModel != L"openai/gpt-oss-20b") {
+            ok = sendOpenAiCompat(L"openai/gpt-oss-20b", false, ",\"reasoning_effort\":\"low\"");
         }
         if (ok) {
             std::string txt;
@@ -2236,23 +2239,48 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
             isCoach = coach_.active;
         }
 
+        // Live screen vision + UIA controls capture (automatically excludes FluidicIsland & respects password fields!)
+        ScreenContextSnapshot scr;
+        if (!isCoach && overlay_) {
+            overlay_->CaptureScreenForAssistant(notifyHwnd_, scr);
+        }
+
         std::wstring sysPrompt;
         if (isCoach) {
             sysPrompt = L"You are Nūs-style speaking coach inside FluidicIsland. Reply concisely in format:\nSTRENGTH|<one exact thing the speaker did well>\nTIP|<one practical suggestion for next try>\n<short conversational prompt>";
         } else if (handsOn) {
-            sysPrompt = L"You are FluidicIsland desktop assistant with Windows Hands automation active. You CAN open apps, browsers, and websites! "
-                        L"NEVER say you cannot open apps/browsers/websites. Reply in 1 short sentence, and if the user wants any app, browser, search, or website opened, append ACTION lines:\n"
+            sysPrompt = L"You are FluidicIsland desktop agent seeing the user's live Windows screen + UI controls list. "
+                        L"NEVER say you cannot see the screen or control apps/browsers. "
+                        L"Answer in 1 short sentence, and if the user wants ANY action on screen or PC, emit ACTION lines:\n"
+                        L"ACTION|click|<x>,<y>|<control name>\n"
+                        L"ACTION|doubleclick|<x>,<y>|<control name>\n"
+                        L"ACTION|type|<text>|<optional x,y to focus first>\n"
+                        L"ACTION|key|<enter|tab|esc|space|up|down|left|right|ctrl+t|ctrl+w|ctrl+l|ctrl+a|ctrl+c|ctrl+v|alt+left|f5>\n"
+                        L"ACTION|scroll|<down|up>|<notches>\n"
                         L"ACTION|open|<app.exe or https url>|<optional url or arg>\n"
-                        L"ACTION|key|<ENTER|TAB|CTRL+T|CTRL+V>";
+                        L"ACTION|wait|<ms>";
         } else {
-            sysPrompt = L"You are FluidicIsland AI, a crisp local-first Windows assistant. Use the supplied Vault/Deadline context when relevant. Reply concisely in 2-4 crisp sentences.";
+            sysPrompt = L"You are FluidicIsland AI, a crisp local-first Windows assistant seeing the user's live screen. Use screen/Vault context when relevant. Reply concisely in 2-3 crisp sentences.";
         }
 
         std::wstring userPrompt = clean;
+        if (!scr.windowTitle.empty() || !scr.controlsSummary.empty() || scr.blockedPassword) {
+            userPrompt += L"\n\n[Active Screen]";
+            if (!scr.windowTitle.empty()) {
+                userPrompt += L"\nWindow: " + scr.windowTitle + L" (bounds " +
+                              std::to_wstring(scr.rectPx.left) + L"," + std::to_wstring(scr.rectPx.top) + L" to " +
+                              std::to_wstring(scr.rectPx.right) + L"," + std::to_wstring(scr.rectPx.bottom) + L")";
+            }
+            if (scr.blockedPassword) userPrompt += L"\n[Screen image redacted: password field active]";
+            if (!scr.controlsSummary.empty()) {
+                userPrompt += L"\n[Clickable/Editable Screen Controls (name | type | screen x,y)]\n" + scr.controlsSummary;
+            }
+        }
         if (!vaultCtx.empty()) userPrompt += L"\n\n[Local Vault Context]\n" + vaultCtx;
 
+        const std::vector<uint8_t>* imgPtr = (!scr.blockedPassword && !scr.jpegBytes.empty()) ? &scr.jpegBytes : nullptr;
         std::wstring answer;
-        bool ok = CallAiTextOrVision(sysPrompt, userPrompt, nullptr, nullptr, nullptr, nullptr, answer);
+        bool ok = CallAiTextOrVision(sysPrompt, userPrompt, imgPtr, imgPtr ? "image/jpeg" : nullptr, nullptr, nullptr, answer);
 
         std::vector<HandsStep> steps;
         std::wstring displayReply;
@@ -2272,8 +2300,16 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
                 if (f.size() >= 3) {
                     HandsStep hs;
                     hs.kind = ToLowerW(f[1]);
-                    hs.arg1 = f[2];
-                    if (f.size() >= 4) hs.arg2 = f[3];
+                    hs.arg1 = TrimW(f[2]);
+                    if (f.size() >= 4) hs.arg2 = TrimW(f[3]);
+                    if ((hs.kind == L"click" || hs.kind == L"doubleclick" || hs.kind == L"rightclick") &&
+                        hs.arg1.find(L',') == std::wstring::npos && f.size() >= 4) {
+                        int x = _wtoi(hs.arg1.c_str()), y = _wtoi(hs.arg2.c_str());
+                        if (x != 0 || y != 0) {
+                            hs.xPx = x; hs.yPx = y;
+                            hs.arg2 = (f.size() >= 5) ? TrimW(f[4]) : L"";
+                        }
+                    }
                     steps.push_back(std::move(hs));
                 }
             } else {
@@ -2281,7 +2317,9 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
                 displayReply += tl;
             }
         }
-        if (displayReply.empty()) displayReply = answer;
+        if (displayReply.empty()) {
+            displayReply = steps.empty() ? answer : (L"Running " + std::to_wstring(steps.size()) + L" screen action(s)...");
+        }
 
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -2509,19 +2547,26 @@ void AssistantEngine::RunMorningRoutine() {
 // --- Phase 4: Hands Automation + Mandatory Ask-First Gate ---
 bool AssistantEngine::IsDangerousHandsStep(const HandsStep& st, std::wstring& outReason) {
     std::wstring targetLow = ToLowerW(st.arg1 + L" " + st.arg2);
-    if (st.kind == L"click" || st.kind == L"key") {
-        static const wchar_t* kDanger[] = {L"send", L"submit", L"post", L"publish", L"delete", L"remove", L"pay", L"checkout", L"confirm", L"transfer", L"email", L"reply", L"enter"};
+    if (st.kind == L"click" || st.kind == L"doubleclick" || st.kind == L"rightclick") {
+        static const wchar_t* kDanger[] = {L"send", L"submit", L"post", L"publish", L"delete", L"remove", L"pay", L"purchase", L"checkout", L"confirm", L"transfer", L"reply"};
         for (const wchar_t* d : kDanger) {
             if (targetLow.find(d) != std::wstring::npos) {
-                outReason = L"This looks like it sends or submits something.";
+                outReason = L"This action looks like it sends, submits, deletes, or pays.";
                 return true;
             }
         }
     }
+    if (st.kind == L"key" && ToLowerW(st.arg1) == L"enter") {
+        // Allow Enter cleanly unless target specifically indicates send/submit/pay
+        if (targetLow.find(L"send") != std::wstring::npos || targetLow.find(L"submit") != std::wstring::npos || targetLow.find(L"pay") != std::wstring::npos) {
+            outReason = L"Confirm pressing Enter on a send/submit control.";
+            return true;
+        }
+    }
     if (st.kind == L"type") {
         if (st.arg1.find(L'@') != std::wstring::npos || targetLow.find(L"email") != std::wstring::npos ||
-            targetLow.find(L"address") != std::wstring::npos || targetLow.find(L"search") != std::wstring::npos) {
-            outReason = L"Typing into an address, email, or search input.";
+            targetLow.find(L"password") != std::wstring::npos) {
+            outReason = L"Typing an email or sensitive address.";
             return true;
         }
     }
@@ -2529,28 +2574,113 @@ bool AssistantEngine::IsDangerousHandsStep(const HandsStep& st, std::wstring& ou
 }
 
 bool AssistantEngine::ExecuteSingleHandsStep(const HandsStep& st) {
+    auto parseXY = [](const std::wstring& s, int& ox, int& oy) -> bool {
+        size_t comma = s.find(L',');
+        if (comma == std::wstring::npos) return false;
+        ox = _wtoi(s.substr(0, comma).c_str());
+        oy = _wtoi(s.substr(comma + 1).c_str());
+        return (ox > -32000 && oy > -32000 && (ox != 0 || oy != 0));
+    };
+    auto clickAt = [](int x, int y, bool dbl, bool right) {
+        HWND atPt = WindowFromPoint({x, y});
+        if (atPt) {
+            HWND root = GetAncestor(atPt, GA_ROOT);
+            if (root && !IsFluidicOwnWindow(root)) ForceBringToFront(root);
+        }
+        SetCursorPos(x, y);
+        Sleep(35);
+        DWORD downFlag = right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+        DWORD upFlag   = right ? MOUSEEVENTF_RIGHTUP   : MOUSEEVENTF_LEFTUP;
+        INPUT ins[2]{};
+        ins[0].type = INPUT_MOUSE; ins[0].mi.dwFlags = downFlag;
+        ins[1].type = INPUT_MOUSE; ins[1].mi.dwFlags = upFlag;
+        SendInput(2, ins, sizeof(INPUT));
+        if (dbl) {
+            Sleep(45);
+            SendInput(2, ins, sizeof(INPUT));
+        }
+    };
+
     if (st.kind == L"open") {
         std::wstring hint = (st.arg1.rfind(L"http", 0) == 0) ? L"browser" : fs::path(st.arg1).stem().wstring();
         LaunchTargetToFront(st.arg1, hint, st.arg2);
         Sleep(350);
         return true;
     }
+    if (st.kind == L"click" || st.kind == L"doubleclick" || st.kind == L"rightclick") {
+        int x = st.xPx, y = st.yPx;
+        if (x == 0 && y == 0) parseXY(st.arg1, x, y);
+        if (x != 0 || y != 0) {
+            clickAt(x, y, st.kind == L"doubleclick", st.kind == L"rightclick");
+            Sleep(140);
+            return true;
+        }
+        return false;
+    }
     if (st.kind == L"type") {
+        int tx = 0, ty = 0;
+        if (parseXY(st.arg2, tx, ty)) {
+            clickAt(tx, ty, false, false);
+            Sleep(95);
+        } else {
+            HWND fg = FindTopmostExternalWindow();
+            if (fg) { ForceBringToFront(fg); Sleep(55); }
+        }
         bool isPwd = false;
         HWND fg = nullptr;
-        if (!ScreenOverlay::IsFocusedElementEditable(isPwd, fg) || isPwd) return false;
+        if (!ScreenOverlay::IsFocusedElementEditable(isPwd, fg) || isPwd) {
+            if (isPwd) return false;
+        }
         SendUnicodeString(st.arg1);
         Sleep(120);
         return true;
     }
+    if (st.kind == L"scroll") {
+        HWND fg = FindTopmostExternalWindow();
+        if (fg) { ForceBringToFront(fg); Sleep(45); }
+        int notches = std::clamp(st.arg2.empty() ? 3 : _wtoi(st.arg2.c_str()), 1, 15);
+        bool isUp = (ToLowerW(st.arg1) == L"up");
+        INPUT in{};
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        in.mi.mouseData = static_cast<DWORD>((isUp ? 120 : -120) * notches);
+        SendInput(1, &in, sizeof(INPUT));
+        Sleep(120);
+        return true;
+    }
     if (st.kind == L"key") {
+        HWND fg = FindTopmostExternalWindow();
+        if (fg) { ForceBringToFront(fg); Sleep(45); }
         std::wstring k = ToLowerW(st.arg1);
-        if (k == L"enter") SendKeyChord(0, VK_RETURN);
-        else if (k == L"tab") SendKeyChord(0, VK_TAB);
-        else if (k == L"ctrl+t") SendKeyChord(VK_CONTROL, 'T');
-        else if (k == L"ctrl+v") SendKeyChord(VK_CONTROL, 'V');
-        else if (k == L"ctrl+s") SendKeyChord(VK_CONTROL, 'S');
-        Sleep(150);
+        if      (k == L"enter" || k == L"return") SendKeyChord(0, VK_RETURN);
+        else if (k == L"tab")       SendKeyChord(0, VK_TAB);
+        else if (k == L"esc" || k == L"escape") SendKeyChord(0, VK_ESCAPE);
+        else if (k == L"space")     SendKeyChord(0, VK_SPACE);
+        else if (k == L"backspace") SendKeyChord(0, VK_BACK);
+        else if (k == L"delete" || k == L"del") SendKeyChord(0, VK_DELETE);
+        else if (k == L"up")        SendKeyChord(0, VK_UP);
+        else if (k == L"down")      SendKeyChord(0, VK_DOWN);
+        else if (k == L"left")      SendKeyChord(0, VK_LEFT);
+        else if (k == L"right")     SendKeyChord(0, VK_RIGHT);
+        else if (k == L"home")      SendKeyChord(0, VK_HOME);
+        else if (k == L"end")       SendKeyChord(0, VK_END);
+        else if (k == L"pgup" || k == L"pageup")     SendKeyChord(0, VK_PRIOR);
+        else if (k == L"pgdn" || k == L"pagedown")   SendKeyChord(0, VK_NEXT);
+        else if (k == L"f5")        SendKeyChord(0, VK_F5);
+        else if (k == L"f11")       SendKeyChord(0, VK_F11);
+        else if (k == L"ctrl+t")    SendKeyChord(VK_CONTROL, 'T');
+        else if (k == L"ctrl+w")    SendKeyChord(VK_CONTROL, 'W');
+        else if (k == L"ctrl+l")    SendKeyChord(VK_CONTROL, 'L');
+        else if (k == L"ctrl+a")    SendKeyChord(VK_CONTROL, 'A');
+        else if (k == L"ctrl+c")    SendKeyChord(VK_CONTROL, 'C');
+        else if (k == L"ctrl+v")    SendKeyChord(VK_CONTROL, 'V');
+        else if (k == L"ctrl+s")    SendKeyChord(VK_CONTROL, 'S');
+        else if (k == L"ctrl+f")    SendKeyChord(VK_CONTROL, 'F');
+        else if (k == L"ctrl+z")    SendKeyChord(VK_CONTROL, 'Z');
+        else if (k == L"alt+left")  SendKeyChord(VK_MENU, VK_LEFT);
+        else if (k == L"alt+right") SendKeyChord(VK_MENU, VK_RIGHT);
+        else if (k == L"alt+f4")    SendKeyChord(VK_MENU, VK_F4);
+        Sleep(140);
         return true;
     }
     if (st.kind == L"wait") {
