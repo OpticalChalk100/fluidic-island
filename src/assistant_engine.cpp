@@ -870,6 +870,9 @@ void AssistantEngine::LoadSecretConfig() {
                     int prv = std::clamp(_wtoi(wp.substr(0, p1).c_str()), 0, 4);
                     provider_ = static_cast<AiProvider>(prv);
                     modelName_ = wp.substr(p1 + 1, p2 - p1 - 1);
+                    if (provider_ == AiProvider::Groq && modelName_ == L"llama-3.1-8b-instant") {
+                        modelName_ = L"qwen/qwen3.8-27b";
+                    }
                     if (p3 != std::wstring::npos) {
                         apiKey_ = wp.substr(p2 + 1, p3 - p2 - 1);
                         handsEnabled_ = (wp.substr(p3 + 1) == L"1");
@@ -885,7 +888,7 @@ void AssistantEngine::LoadSecretConfig() {
         wchar_t buf[512]{};
         if (GetEnvironmentVariableW(L"GROQ_API_KEY", buf, 511) > 0) {
             provider_ = AiProvider::Groq;
-            modelName_ = L"llama-3.1-8b-instant";
+            modelName_ = L"qwen/qwen3.8-27b";
             apiKey_ = buf;
         } else if (GetEnvironmentVariableW(L"GEMINI_API_KEY", buf, 511) > 0) {
             provider_ = AiProvider::Gemini;
@@ -935,7 +938,7 @@ void AssistantEngine::CycleProvider() {
         if (provider_ == AiProvider::Gemini) modelName_ = L"gemini-2.5-flash-lite";
         else if (provider_ == AiProvider::OpenAI) modelName_ = L"gpt-4o-mini";
         else if (provider_ == AiProvider::Anthropic) modelName_ = L"claude-sonnet-4-20250514";
-        else if (provider_ == AiProvider::Groq) modelName_ = L"llama-3.1-8b-instant";
+        else if (provider_ == AiProvider::Groq) modelName_ = L"qwen/qwen3.8-27b";
         else modelName_ = L"llama3.2";
     }
     SaveSecretConfig();
@@ -960,7 +963,7 @@ bool AssistantEngine::ImportKeyFromClipboard(HWND hwnd) {
     std::wstring model = modelName_;
     if (txt.rfind(L"gsk_", 0) == 0) {
         detected = AiProvider::Groq;
-        model = L"llama-3.1-8b-instant";
+        model = L"qwen/qwen3.8-27b";
     } else if (txt.rfind(L"AIza", 0) == 0) {
         detected = AiProvider::Gemini;
         model = L"gemini-2.5-flash-lite";
@@ -1933,20 +1936,28 @@ bool AssistantEngine::CallAiTextOrVision(const std::wstring& systemPrompt, const
         }
     } else if (prv == AiProvider::OpenAI || prv == AiProvider::Groq) {
         bool hasImg = (imageBytes && !imageBytes->empty() && imageMime);
-        std::wstring activeModel = (prv == AiProvider::Groq && hasImg && model == L"llama-3.1-8b-instant")
-                                       ? L"meta-llama/llama-4-scout-17b-16e-instruct"
+        std::wstring activeModel = (prv == AiProvider::Groq && model == L"llama-3.1-8b-instant")
+                                       ? L"qwen/qwen3.8-27b"
                                        : model;
         std::string content = "[{\"type\":\"text\",\"text\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}";
         if (hasImg) {
             content += ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:" + std::string(imageMime) + ";base64," + Base64Encode(imageBytes->data(), imageBytes->size()) + "\"}}";
         }
         content += "]";
-        std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(activeModel)) + "\",\"temperature\":0.2,\"messages\":[{\"role\":\"system\",\"content\":\"" +
-                              JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\"},{\"role\":\"user\",\"content\":" + content + "}]}";
-        const wchar_t* host = (prv == AiProvider::Groq) ? L"api.groq.com" : L"api.openai.com";
-        const wchar_t* ep = (prv == AiProvider::Groq) ? L"/openai/v1/chat/completions" : L"/v1/chat/completions";
-        ok = HttpPostJson(host, INTERNET_DEFAULT_HTTPS_PORT, true, ep,
-                          L"Authorization: Bearer " + key + L"\r\n", payload, resp, status);
+        auto sendOpenAiCompat = [&](const std::wstring& useModel, const char* extraJson) {
+            std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(useModel)) +
+                                  "\",\"temperature\":0.2,\"max_tokens\":380" + std::string(extraJson) +
+                                  ",\"messages\":[{\"role\":\"system\",\"content\":\"" +
+                                  JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\"},{\"role\":\"user\",\"content\":" + content + "}]}";
+            const wchar_t* host = (prv == AiProvider::Groq) ? L"api.groq.com" : L"api.openai.com";
+            const wchar_t* ep = (prv == AiProvider::Groq) ? L"/openai/v1/chat/completions" : L"/v1/chat/completions";
+            return HttpPostJson(host, INTERNET_DEFAULT_HTTPS_PORT, true, ep,
+                                L"Authorization: Bearer " + key + L"\r\n", payload, resp, status);
+        };
+        ok = sendOpenAiCompat(activeModel, "");
+        if (!ok && prv == AiProvider::Groq && !hasImg && (status == 404 || status == 429) && activeModel != L"openai/gpt-oss-20b") {
+            ok = sendOpenAiCompat(L"openai/gpt-oss-20b", ",\"reasoning_effort\":\"low\"");
+        }
         if (ok) {
             std::string txt;
             if (ExtractJsonStringField(resp, "content", txt)) outResponse = Utf8ToWide(txt);
