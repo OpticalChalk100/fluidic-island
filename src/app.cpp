@@ -279,6 +279,7 @@ void PulseIslandApp::PositionWindowOnMonitor(int monitorIdx) {
     physW_ = physW;
     baseX_ = mi.rcMonitor.left + ((mi.rcMonitor.right - mi.rcMonitor.left) - physW) / 2;
     baseY_ = mi.rcMonitor.top;
+    baseBotY_ = mi.rcWork.bottom - physH;
 
     float monDipW = static_cast<float>(mi.rcMonitor.right - mi.rcMonitor.left) / dpiScale_;
     float centerDip = monDipW * 0.5f;
@@ -289,7 +290,8 @@ void PulseIslandApp::PositionWindowOnMonitor(int monitorIdx) {
     dodgeSpring_.Snap(initDodge);
     currentWinX_ = std::clamp(baseX_ + static_cast<int>(std::round(initDodge * dpiScale_)),
                               monLeft_, std::max(monLeft_, monRight_ - physW_));
-    SetWindowPos(hwnd_, HWND_TOPMOST, currentWinX_, baseY_, physW, physH, SWP_NOACTIVATE | SWP_NOZORDER);
+    currentWinY_ = (store_.GetSettings().posMode >= 4) ? baseBotY_ : baseY_;
+    SetWindowPos(hwnd_, HWND_TOPMOST, currentWinX_, currentWinY_, physW, physH, SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
 bool PulseIslandApp::CheckBrowserDodgeActive() {
@@ -384,8 +386,9 @@ bool PulseIslandApp::CheckBrowserDodgeActive() {
 
 float PulseIslandApp::ComputeTargetDodgeDip() {
     auto s = store_.GetSettings();
-    if (s.posMode == 2) return maxDodgeDip_;
-    if (s.posMode == 1) return 0.0f;
+    if (s.posMode == 2 || s.posMode == 6) return maxDodgeDip_;
+    if (s.posMode == 3 || s.posMode == 4) return -maxDodgeDip_;
+    if (s.posMode == 1 || s.posMode == 5) return 0.0f;
     return CheckBrowserDodgeActive() ? browserOffsetDip_ : 0.0f;
 }
 
@@ -467,6 +470,11 @@ void PulseIslandApp::ShowToast(const std::wstring& msg) {
     statusToast_ = msg;
     statusToastAlpha_ = 1.0f;
     EnsureFastTimer();
+}
+
+void PulseIslandApp::ShowNotify(const std::wstring& msg) {
+    if (!store_.GetSettings().enableNotifications) return;
+    ShowToast(msg);
 }
 
 void PulseIslandApp::SyncAutostartRegistry(bool enable, bool force) {
@@ -865,7 +873,7 @@ void PulseIslandApp::Tick() {
                 MessageBeep(MB_ICONINFORMATION);
                 SwitchTab(IslandTab::Timers);
                 SetExpanded(true);
-                ShowToast(L"Timer Finished!");
+                ShowNotify(L"Timer Finished!");
             }
         }
     }
@@ -915,13 +923,13 @@ void PulseIslandApp::Tick() {
                     break;
                 }
             }
-            if (!found) {
+            if (!found && s.enableNotifications) {
                 wchar_t msg[128];
                 swprintf_s(msg, L"%s connected (%d%%)", cur.name.c_str(), cur.percent);
                 btToastText_ = msg;
                 btToast_ = 2.4f;
                 EnsureFastTimer();
-            } else if (cur.percent <= 20 && prevPct > 20) {
+            } else if (s.enableNotifications && cur.percent <= 20 && prevPct > 20) {
                 wchar_t msg[128];
                 swprintf_s(msg, L"Low Battery: %s (%d%%)", cur.name.c_str(), cur.percent);
                 btToastText_ = msg;
@@ -976,9 +984,11 @@ void PulseIslandApp::Tick() {
 
     int targetWinX = std::clamp(baseX_ + static_cast<int>(std::round(winShiftDip * dpiScale_)),
                                 monLeft_, std::max(monLeft_, monRight_ - physW_));
-    if (targetWinX != currentWinX_) {
+    int targetWinY = (s.posMode >= 4) ? baseBotY_ : baseY_;
+    if (targetWinX != currentWinX_ || targetWinY != currentWinY_) {
         currentWinX_ = targetWinX;
-        SetWindowPos(hwnd_, HWND_TOPMOST, currentWinX_, baseY_, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+        currentWinY_ = targetWinY;
+        SetWindowPos(hwnd_, HWND_TOPMOST, currentWinX_, currentWinY_, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
     }
 
     POINT curScreen{};
@@ -1052,7 +1062,9 @@ void PulseIslandApp::Tick() {
             leaveStart_ = now;
         }
         if (expanded_ && dragHover_ < 0.1f && draggingAction_ == HitAction::None) {
-            bool farAway = (curDip.y > b.bottom + 28.0f || curDip.x < b.left - 30.0f || curDip.x > b.right + 30.0f);
+            bool farAway = (s.posMode >= 4)
+                ? (curDip.y < b.top - 28.0f || curDip.x < b.left - 30.0f || curDip.x > b.right + 30.0f)
+                : (curDip.y > b.bottom + 28.0f || curDip.x < b.left - 30.0f || curDip.x > b.right + 30.0f);
             bool clickedOut = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) && !over;
             if (clickedOut && !prevMouseDownOutside_) {
                 SetExpanded(false);
@@ -1165,7 +1177,11 @@ void PulseIslandApp::Tick() {
         songA = model.media.songPrimary;
         songB = model.media.songSecondary;
     }
-    SmoothBlend(songBlend_, wantSong, dt, 5.0f, 3.2f);
+    if (!s.smoothColorTransitions) {
+        songBlend_ = wantSong;
+    } else {
+        SmoothBlend(songBlend_, wantSong, dt, 5.0f, 3.2f);
+    }
     D2D1_COLOR_F liveA = LerpColorF(baseA, songA, songBlend_);
     D2D1_COLOR_F liveB = LerpColorF(baseB, songB, songBlend_);
 
@@ -1177,9 +1193,16 @@ void PulseIslandApp::Tick() {
         screenBlend_ = std::max(0.0f, screenBlend_ - 0.05f);
     }
 
-    // Audio blend — pulses accent brightness with beat energy (always applies subtly)
-    float wantAudio = (model.media.isPlaying && model.media.beatEnergy > 0.02f) ? 0.3f : 0.0f;
-    SmoothBlend(audioBlend_, wantAudio, dt, 9.5f, 3.6f);
+    // Audio blend — pulses accent brightness with beat energy when PulseMus is enabled
+    if (!s.pulseToMusic) {
+        model.media.beatEnergy = 0.0f;
+    }
+    float wantAudio = (s.pulseToMusic && model.media.isPlaying && model.media.beatEnergy > 0.02f) ? 0.3f : 0.0f;
+    if (!s.smoothColorTransitions) {
+        audioBlend_ = wantAudio;
+    } else {
+        SmoothBlend(audioBlend_, wantAudio, dt, 9.5f, 3.6f);
+    }
     if (audioBlend_ > 0.001f) {
         float pulse = 1.0f + model.media.beatEnergy * 0.3f * audioBlend_;
         liveA.r = std::min(1.0f, liveA.r * pulse);
@@ -1544,10 +1567,29 @@ void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
             break;
         }
         case HitAction::SettingCustomAccent: {
+            static constexpr uint32_t kCustColors[] = {0x24CCFA, 0xA855F7, 0xFF4D8D, 0x22C55E, 0xF59E0B};
+            static constexpr const wchar_t* kCustNames[] = {L"Cyan", L"Violet", L"Rose", L"Mint", L"Gold"};
             auto s = store_.GetSettings();
-            s.useCustomAccent = !s.useCustomAccent;
-            store_.UpdateSettings(s);
-            ShowToast(s.useCustomAccent ? L"Custom Accent: ON" : L"Custom Accent: OFF");
+            if (!s.useCustomAccent) {
+                s.useCustomAccent = true;
+                s.customAccentColor = kCustColors[0];
+                store_.UpdateSettings(s);
+                ShowToast(L"Custom Accent: Cyan");
+            } else {
+                int idx = -1;
+                for (int i = 0; i < 5; i++) {
+                    if (s.customAccentColor == kCustColors[i]) { idx = i; break; }
+                }
+                if (idx >= 0 && idx + 1 < 5) {
+                    s.customAccentColor = kCustColors[idx + 1];
+                    store_.UpdateSettings(s);
+                    ShowToast(std::wstring(L"Custom Accent: ") + kCustNames[idx + 1]);
+                } else {
+                    s.useCustomAccent = false;
+                    store_.UpdateSettings(s);
+                    ShowToast(L"Custom Accent: OFF (Theme)");
+                }
+            }
             break;
         }
         case HitAction::SettingPresetTheme: {
@@ -1571,6 +1613,7 @@ void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
             auto s = store_.GetSettings();
             s.showHoverTooltips = !s.showHoverTooltips;
             store_.UpdateSettings(s);
+            if (!s.showHoverTooltips) renderer_.HideTooltip();
             ShowToast(s.showHoverTooltips ? L"Hover Tooltips: ON" : L"Hover Tooltips: OFF");
             break;
         }
@@ -1634,6 +1677,10 @@ void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
             auto s = store_.GetSettings();
             s.volumeVisualization = !s.volumeVisualization;
             store_.UpdateSettings(s);
+            if (!s.volumeVisualization) {
+                volumeToast_ = 0.0f;
+                brightnessToast_ = 0.0f;
+            }
             ShowToast(s.volumeVisualization ? L"Volume Viz: ON" : L"Volume Viz: OFF");
             break;
         }
@@ -1641,6 +1688,7 @@ void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
             auto s = store_.GetSettings();
             s.enableNotifications = !s.enableNotifications;
             store_.UpdateSettings(s);
+            if (!s.enableNotifications) btToast_ = 0.0f;
             ShowToast(s.enableNotifications ? L"Notifications: ON" : L"Notifications: OFF");
             break;
         }
@@ -1766,6 +1814,11 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 hz.rect.top = static_cast<float>((d.rect.top - org.y) / dpiScale_);
                 hz.rect.right = static_cast<float>((d.rect.left + d.rect.width - org.x) / dpiScale_);
                 hz.rect.bottom = static_cast<float>((d.rect.top + d.rect.height - org.y) / dpiScale_);
+                if (store_.GetSettings().enablePressFeedback) {
+                    pressSpring_.val = 0.85f;
+                    pressSpring_.target = 0.0f;
+                    renderer_.TriggerPressFeedback(hz.rect);
+                }
                 HandleHit(hz, d.centerDipX);
                 Tick();
             }
@@ -1817,9 +1870,10 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             float x = static_cast<float>(GET_X_LPARAM(lp)) / dpiScale_;
             float y = static_cast<float>(GET_Y_LPARAM(lp)) / dpiScale_;
             auto hz = renderer_.HitTest(x, y);
-            if (hz.action != HitAction::None) {
+            if (hz.action != HitAction::None && store_.GetSettings().enablePressFeedback) {
                 pressSpring_.val = 0.85f;
                 pressSpring_.target = 0.0f;
+                renderer_.TriggerPressFeedback(hz.rect);
                 EnsureFastTimer();
             }
             if (editMode_ != 0 && hz.action != HitAction::EditTodoStart && hz.action != HitAction::EditNoteStart &&
@@ -1943,16 +1997,17 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             short delta = GET_WHEEL_DELTA_WPARAM(wp);
             WORD keys = GET_KEYSTATE_WPARAM(wp);
             if (!expanded_) {
+                auto sWheel = store_.GetSettings();
                 if (keys & MK_SHIFT) {
                     brightnessPct_ = brightness_.Adjust(delta > 0 ? 5 : -5, activeMonitor_);
-                    brightnessToast_ = 1.8f;
+                    if (sWheel.volumeVisualization) brightnessToast_ = 1.8f;
                 } else if (keys & MK_CONTROL) {
                     if (delta > 0) media_.Next();
                     else media_.Previous();
-                } else {
+                } else if (sWheel.volumeSliderInPill) {
                     float step = 0.04f * (static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA));
                     media_.AdjustMasterVolume(step);
-                    volumeToast_ = 1.8f;
+                    if (sWheel.volumeVisualization) volumeToast_ = 1.8f;
                 }
                 EnsureFastTimer();
             } else {

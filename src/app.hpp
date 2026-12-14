@@ -25,6 +25,7 @@ public:
 
 private:
     void ShowToast(const std::wstring& msg);
+    void ShowNotify(const std::wstring& msg);
     void SyncAutostartRegistry(bool enable, bool force = false);
     void InitTrayIcon();
     void RemoveTrayIcon();
@@ -75,10 +76,12 @@ public:
 
     int baseX_ = 0;
     int baseY_ = 0;
+    int baseBotY_ = 0;
     int monLeft_ = 0;
     int monRight_ = 1920;
     int physW_ = 680;
     int currentWinX_ = 0;
+    int currentWinY_ = 0;
     float maxDodgeDip_ = 0.0f;
     HWND lastFgHwnd_ = nullptr;
     bool lastFgBrowserMax_ = false;

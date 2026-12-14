@@ -689,6 +689,26 @@ ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
         pal.cardBg = LerpCol(pal.cardBg, WithAlpha(ac, 0.12f), 0.48f);
         pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(ac, 0.45f), 0.72f);
     }
+
+    if (m.settings.useCustomAccent) {
+        uint32_t c = m.settings.customAccentColor;
+        D2D1_COLOR_F ca{
+            ((c >> 16) & 0xFF) / 255.0f,
+            ((c >> 8) & 0xFF) / 255.0f,
+            (c & 0xFF) / 255.0f,
+            1.0f
+        };
+        pal.accent = ca;
+        pal.accentGlow = WithAlpha(ca, 0.56f);
+        pal.borderTop = WithAlpha(ca, 0.94f);
+        pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(ca, 0.42f), 0.55f);
+    }
+    if (!m.settings.enableAcrylic) {
+        pal.bgTop.a = 0.99f;
+        pal.bgMid.a = 0.99f;
+        pal.bgBot.a = 0.99f;
+        pal.isGlass = false;
+    }
     return pal;
 }
 
@@ -696,52 +716,54 @@ void IslandRenderer::StepSmoothTheme(const RenderModel& m) {
     ThemePalette target = ResolvePalette(m);
     D2D1_COLOR_F targetAcc = EffectiveAccent(target, m);
 
-    if (!hasSmoothPal_) {
+    if (!hasSmoothPal_ || !m.settings.smoothColorTransitions) {
         smoothPal_ = target;
         smoothAccent_ = targetAcc;
         hasSmoothPal_ = true;
-        return;
+    } else {
+        float k = 1.0f - std::exp(-std::clamp(m.dtSec, 0.001f, 0.05f) * 4.0f);
+        smoothPal_.name = target.name;
+        smoothPal_.isLight = target.isLight;
+        smoothPal_.isGlass = target.isGlass;
+        smoothPal_.bgTop = LerpCol(smoothPal_.bgTop, target.bgTop, k);
+        smoothPal_.bgMid = LerpCol(smoothPal_.bgMid, target.bgMid, k);
+        smoothPal_.bgBot = LerpCol(smoothPal_.bgBot, target.bgBot, k);
+        smoothPal_.accent = LerpCol(smoothPal_.accent, target.accent, k);
+        smoothPal_.accentGlow = LerpCol(smoothPal_.accentGlow, target.accentGlow, k);
+        smoothPal_.borderTop = LerpCol(smoothPal_.borderTop, target.borderTop, k);
+        smoothPal_.borderBot = LerpCol(smoothPal_.borderBot, target.borderBot, k);
+        smoothPal_.specularTop = LerpCol(smoothPal_.specularTop, target.specularTop, k);
+        smoothPal_.cardBg = LerpCol(smoothPal_.cardBg, target.cardBg, k);
+        smoothPal_.cardBgHover = LerpCol(smoothPal_.cardBgHover, target.cardBgHover, k);
+        smoothPal_.cardBorder = LerpCol(smoothPal_.cardBorder, target.cardBorder, k);
+        smoothPal_.textPrimary = LerpCol(smoothPal_.textPrimary, target.textPrimary, k);
+        smoothPal_.textSecondary = LerpCol(smoothPal_.textSecondary, target.textSecondary, k);
+        smoothPal_.textMuted = LerpCol(smoothPal_.textMuted, target.textMuted, k);
+        smoothPal_.trackBg = LerpCol(smoothPal_.trackBg, target.trackBg, k);
+        smoothPal_.tabTrackBg = LerpCol(smoothPal_.tabTrackBg, target.tabTrackBg, k);
+        smoothPal_.tabActiveBg = LerpCol(smoothPal_.tabActiveBg, target.tabActiveBg, k);
+        smoothPal_.pillBtnBg = LerpCol(smoothPal_.pillBtnBg, target.pillBtnBg, k);
+        smoothPal_.pillBtnHover = LerpCol(smoothPal_.pillBtnHover, target.pillBtnHover, k);
+        smoothPal_.statusOk = LerpCol(smoothPal_.statusOk, target.statusOk, k);
+        smoothPal_.statusAi = LerpCol(smoothPal_.statusAi, target.statusAi, k);
+        smoothAccent_ = LerpCol(smoothAccent_, targetAcc, k);
     }
-
-    float k = 1.0f - std::exp(-std::clamp(m.dtSec, 0.001f, 0.05f) * 4.0f);
-    smoothPal_.name = target.name;
-    smoothPal_.isLight = target.isLight;
-    smoothPal_.isGlass = target.isGlass;
-    smoothPal_.bgTop = LerpCol(smoothPal_.bgTop, target.bgTop, k);
-    smoothPal_.bgMid = LerpCol(smoothPal_.bgMid, target.bgMid, k);
-    smoothPal_.bgBot = LerpCol(smoothPal_.bgBot, target.bgBot, k);
-    smoothPal_.accent = LerpCol(smoothPal_.accent, target.accent, k);
-    smoothPal_.accentGlow = LerpCol(smoothPal_.accentGlow, target.accentGlow, k);
-    smoothPal_.borderTop = LerpCol(smoothPal_.borderTop, target.borderTop, k);
-    smoothPal_.borderBot = LerpCol(smoothPal_.borderBot, target.borderBot, k);
-    smoothPal_.specularTop = LerpCol(smoothPal_.specularTop, target.specularTop, k);
-    smoothPal_.cardBg = LerpCol(smoothPal_.cardBg, target.cardBg, k);
-    smoothPal_.cardBgHover = LerpCol(smoothPal_.cardBgHover, target.cardBgHover, k);
-    smoothPal_.cardBorder = LerpCol(smoothPal_.cardBorder, target.cardBorder, k);
-    smoothPal_.textPrimary = LerpCol(smoothPal_.textPrimary, target.textPrimary, k);
-    smoothPal_.textSecondary = LerpCol(smoothPal_.textSecondary, target.textSecondary, k);
-    smoothPal_.textMuted = LerpCol(smoothPal_.textMuted, target.textMuted, k);
-    smoothPal_.trackBg = LerpCol(smoothPal_.trackBg, target.trackBg, k);
-    smoothPal_.tabTrackBg = LerpCol(smoothPal_.tabTrackBg, target.tabTrackBg, k);
-    smoothPal_.tabActiveBg = LerpCol(smoothPal_.tabActiveBg, target.tabActiveBg, k);
-    smoothPal_.pillBtnBg = LerpCol(smoothPal_.pillBtnBg, target.pillBtnBg, k);
-    smoothPal_.pillBtnHover = LerpCol(smoothPal_.pillBtnHover, target.pillBtnHover, k);
-    smoothPal_.statusOk = LerpCol(smoothPal_.statusOk, target.statusOk, k);
-    smoothPal_.statusAi = LerpCol(smoothPal_.statusAi, target.statusAi, k);
-    smoothAccent_ = LerpCol(smoothAccent_, targetAcc, k);
 
     // Real-time WASAPI spectrum equalizer bars with fast kick attack & musical release
     float dtC = std::clamp(m.dtSec, 0.001f, 0.05f);
     float atkK = 1.0f - std::exp(-dtC * 46.0f);
     float relK = 1.0f - std::exp(-dtC * 15.0f);
     for (int b = 0; b < 6; b++) {
-        float targetBar = m.media.isPlaying ? std::clamp(m.media.spectrum[b], 0.0f, 1.0f) : 0.0f;
+        float targetBar = (m.settings.pulseToMusic && m.media.isPlaying) ? std::clamp(m.media.spectrum[b], 0.0f, 1.0f) : 0.0f;
         float eqK = (targetBar > eqBars_[b]) ? atkK : relK;
         eqBars_[b] += (targetBar - eqBars_[b]) * eqK;
     }
 }
 
 D2D1_COLOR_F IslandRenderer::EffectiveAccent(const ThemePalette& pal, const RenderModel& m) const {
+    if (m.settings.useCustomAccent) {
+        return pal.accent;
+    }
     if (m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
         return pal.accent;
     }
@@ -1184,17 +1206,18 @@ void IslandRenderer::Render(const RenderModel& m) {
     float hideOffset = m.hideProgress * -52.0f;
 
     float baseW = std::max(46.0f, m.collapsedW);
+    if (m.settings.compactPill) {
+        baseW = 180.0f;  // Compact micro-pill collapsed width
+    }
     float baseH = std::max(5.5f, m.collapsedH);
     float w = baseW + (600.0f - baseW) * e - 3.5f * m.pressAmount;
     float h = baseH + (280.0f - baseH) * e - 1.5f * m.pressAmount;
-    bool useNotch = m.settings.dockedNotch || m.isStripMode;
-    float top = (useNotch ? 0.0f : (8.0f * (1.0f - tk))) + hideOffset;
+    bool bottomAnchor = (m.settings.posMode >= 4);
+    bool useNotch = (m.settings.dockedNotch || m.isStripMode) && !bottomAnchor;
+    float top = bottomAnchor
+        ? (static_cast<float>(STAGE_H) - h - 8.0f * (1.0f - tk) + m.hideProgress * 52.0f)
+        : ((useNotch ? 0.0f : (8.0f * (1.0f - tk))) + hideOffset);
     float left = (STAGE_W - w) * 0.5f + m.edgeOffsetDip * (1.0f - ec);
-
-    // Collapsed pill width with micro-pill mode
-    if (m.settings.compactPill) {
-        baseW = 180.0f;  // Ultra-compact collapsed notch
-    }
 
     D2D1_RECT_F box{left, top, left + w, top + h};
     currentBounds_ = box;
@@ -1223,7 +1246,7 @@ void IslandRenderer::Render(const RenderModel& m) {
             ComPtr<ID2D1PathGeometry> bodyGeo, rimGeo;
             BuildNotchGeometry(box, earR, botR, false, rimGeo);
             // Continuous luminous neon rim halo at rest, boosted further by hover or music beats
-            float beatGlow = (m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
+            float beatGlow = (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
             float auraK = 0.22f + beatGlow * 0.30f + hb * 0.45f;
             if (rimGeo) {
                 brush_->SetColor(WithAlpha(accent, (pal.isLight ? 0.10f : 0.16f) * auraK));
@@ -1318,7 +1341,7 @@ void IslandRenderer::Render(const RenderModel& m) {
                 FillRoundRect({box.left - 1, box.top, box.right + 1, box.bottom + 2 * shFade}, radius + 1, D2D1::ColorF(0, 0, 0, (pal.isLight ? 0.20f : 0.34f) * shFade));
             }
 
-            float beatGlow = (m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
+            float beatGlow = (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
             float auraK = 0.22f + beatGlow * 0.30f + hb * 0.45f;
             StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.10f : 0.16f) * auraK), 7.0f + hb * 2.0f);
             StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.18f : 0.30f) * auraK), 3.6f + hb * 1.0f);
@@ -1428,16 +1451,59 @@ void IslandRenderer::Render(const RenderModel& m) {
         }
     }
 
+    // Drive hover tooltip dynamically for expanded interactive controls
+    if (m.settings.showHoverTooltips && ec > 0.85f) {
+        auto hovHz = HitTest(m.mousePos.x, m.mousePos.y);
+        const wchar_t* tipLbl = nullptr;
+        switch (hovHz.action) {
+            case HitAction::MediaPrev: tipLbl = L"Previous Track"; break;
+            case HitAction::MediaPlayPause: tipLbl = m.media.isPlaying ? L"Pause" : L"Play"; break;
+            case HitAction::MediaNext: tipLbl = L"Next Track"; break;
+            case HitAction::MediaMute: tipLbl = m.media.masterMuted ? L"Unmute Volume" : L"Mute Volume"; break;
+            case HitAction::MicToggle: tipLbl = m.media.micMuted ? L"Unmute Mic" : L"Mute Mic"; break;
+            case HitAction::CycleOutput: tipLbl = L"Switch Audio Output"; break;
+            case HitAction::ToggleLyrics: tipLbl = m.showLyrics ? L"Show Cover" : L"Show Lyrics"; break;
+            case HitAction::ToggleMirror: tipLbl = m.mirrorActive ? L"Stop Camera Mirror" : L"Open Camera Mirror"; break;
+            case HitAction::QuickAction: tipLbl = (hovHz.payload == 0) ? L"Open Explorer" : ((hovHz.payload == 1) ? L"Windows Settings" : L"Screen Snip"); break;
+            case HitAction::RefreshWeather: tipLbl = L"Refresh Weather"; break;
+            case HitAction::EditTodoStart: tipLbl = L"Type New To-Do"; break;
+            case HitAction::AddTodoFromClip: tipLbl = L"Add Clipboard to To-Dos"; break;
+            case HitAction::PasteNoteFromClip: tipLbl = L"Paste Clipboard to Note"; break;
+            case HitAction::ShelfTogglePhone: tipLbl = L"Phone Drop Wi-Fi"; break;
+            case HitAction::ShelfPasteImg: tipLbl = L"Paste Image to Shelf"; break;
+            case HitAction::ShelfExportPdf: tipLbl = L"Export Shelf to PDF"; break;
+            case HitAction::ShelfClear: tipLbl = L"Clear Shelf"; break;
+            case HitAction::ClipClear: tipLbl = L"Clear Clipboard History"; break;
+            case HitAction::TimerStartPause: tipLbl = m.timer.running ? L"Pause Timer" : L"Start Timer"; break;
+            case HitAction::TimerReset: tipLbl = L"Reset Timer"; break;
+            default: break;
+        }
+        if (tipLbl) {
+            if (hovHz.action != lastHoverAction_ || hovHz.payload != lastHoverPayload_ || !tooltip_.visible) {
+                lastHoverAction_ = hovHz.action;
+                lastHoverPayload_ = hovHz.payload;
+                ShowTooltip(tipLbl, hovHz.rect);
+            }
+        } else if (lastHoverAction_ != HitAction::None || tooltip_.visible) {
+            lastHoverAction_ = HitAction::None;
+            lastHoverPayload_ = 0;
+            HideTooltip();
+        }
+    } else if (tooltip_.visible) {
+        lastHoverAction_ = HitAction::None;
+        HideTooltip();
+    }
+
     // Render tooltips if enabled
     if (m.settings.showHoverTooltips && tooltip_.visible && tooltip_.alpha > 0.01f) {
-        D2D1_RECT_F tipRect = tooltip_.rect;
-        tipRect.left -= 8;
-        tipRect.right += 8;
-        tipRect.top -= 24;
-        tipRect.bottom = tooltip_.rect.top - 4;
+        float estW = std::clamp(static_cast<float>(tooltip_.text.size()) * 6.4f + 18.0f, 64.0f, 190.0f);
+        float cx = std::clamp((tooltip_.rect.left + tooltip_.rect.right) * 0.5f, box.left + estW * 0.5f + 8.0f, box.right - estW * 0.5f - 8.0f);
+        float ty = tooltip_.rect.top - 22.0f;
+        if (ty < box.top + 4.0f) ty = tooltip_.rect.bottom + 4.0f;
+        D2D1_RECT_F tipRect{cx - estW * 0.5f, ty, cx + estW * 0.5f, ty + 18.0f};
         FillRoundRect(tipRect, 6.0f, WithAlpha(pal.bgBot, tooltip_.alpha * 0.95f));
-        StrokeRoundRect(tipRect, 6.0f, WithAlpha(pal.borderTop, tooltip_.alpha * 0.5f), 1.0f);
-        DrawTextStr(tooltip_.text, fmtMicro_, {tipRect.left + 8, tipRect.top + 2, tipRect.right - 8, tipRect.bottom - 2}, WithAlpha(pal.textPrimary, tooltip_.alpha));
+        StrokeRoundRect(tipRect, 6.0f, WithAlpha(pal.borderTop, tooltip_.alpha * 0.55f), 1.0f);
+        DrawTextStr(tooltip_.text, fmtMicro_, {tipRect.left + 6, tipRect.top, tipRect.right - 6, tipRect.bottom}, WithAlpha(pal.textPrimary, tooltip_.alpha));
     }
 
     // Render press feedback
@@ -1580,7 +1646,7 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
         return;
     }
 
-    if (m.brightnessToast > 0.05f) {
+    if (m.settings.volumeVisualization && m.brightnessToast > 0.05f) {
         DrawIconSun({pill.left + 14, cy - 8, pill.left + 32, cy + 8}, accent);
         wchar_t bb[16];
         swprintf_s(bb, L"%d%%", m.brightnessPercent);
@@ -1596,7 +1662,7 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
         return;
     }
 
-    if (m.volumeToast > 0.05f) {
+    if (m.settings.volumeVisualization && m.volumeToast > 0.05f) {
         DrawIconSpeaker({pill.left + 14, cy - 8, pill.left + 32, cy + 8}, m.media.masterMuted, pal.textPrimary);
         wchar_t vb[24];
         int pct = static_cast<int>(std::round(m.media.masterVolume * 100.0f));
@@ -1680,6 +1746,18 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
             swprintf_s(sysBuf, L"CPU %.0f%%", m.stats.cpuPercent);
         }
         DrawTextStr(sysBuf, fmtCenter_, {pill.left + 82, pill.top, sysTextRight, pill.bottom}, pal.textSecondary);
+    }
+
+    if (m.settings.volumeSliderInPill && !m.isStripMode && !m.settings.compactPill) {
+        D2D1_RECT_F miniBar{pill.left + 28.0f, pill.bottom - 3.0f, pill.right - 28.0f, pill.bottom - 1.4f};
+        float mw = miniBar.right - miniBar.left;
+        if (mw > 20.0f) {
+            FillRoundRect(miniBar, 0.8f, WithAlpha(pal.trackBg, 0.65f));
+            float mf = mw * std::clamp(m.volumeVisual, 0.0f, 1.0f);
+            if (mf > 1.5f) {
+                FillRoundRect({miniBar.left, miniBar.top, miniBar.left + mf, miniBar.bottom}, 0.8f, WithAlpha(accent, 0.62f));
+            }
+        }
     }
 }
 
@@ -2472,10 +2550,10 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
                 (m.editMode == 2) ? pal.textPrimary : pal.textSecondary);
     AddHit(noteBox, HitAction::EditNoteStart, 0);
 
-    // Bottom Settings strip with hover hint — 2 compact rows cleanly below the cards
+    // Bottom Settings strip with hover hint — 2 compact rows fitting all controls
     const wchar_t* hoverHint = nullptr;
-    float gap = 4.0f;
-    float btnW = 60.0f;
+    float gap = 3.0f;
+    float btnW = 54.0f;
     float btnH = 20.0f;
     float rowH = 22.0f;
     int rows = 2;
@@ -2491,6 +2569,15 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
     static const wchar_t* kThemes[] = {L"Liquid", L"Black", L"Candy", L"Light", L"Graphite", L"Cyber", L"Miniml", L"Pastel", L"Neon", L"Mono", L"Nature"};
     static const wchar_t* kFsModes[] = {L"FS: Hide", L"FS: Strip", L"FS: On"};
     static const wchar_t* kPosModes[] = {L"Browser", L"Center", L"Right", L"T-Left", L"B-Left", L"B-Cntr", L"B-Rght"};
+    const wchar_t* custLbl = L"ThemeCol";
+    if (m.settings.useCustomAccent) {
+        if (m.settings.customAccentColor == 0x24CCFA) custLbl = L"Cust:Cyan";
+        else if (m.settings.customAccentColor == 0xA855F7) custLbl = L"Cust:Vlt";
+        else if (m.settings.customAccentColor == 0xFF4D8D) custLbl = L"Cust:Rose";
+        else if (m.settings.customAccentColor == 0x22C55E) custLbl = L"Cust:Mint";
+        else if (m.settings.customAccentColor == 0xF59E0B) custLbl = L"Cust:Gold";
+        else custLbl = L"Custom";
+    }
     std::vector<SetDef> sets;
     sets.push_back({kThemes[std::clamp(m.settings.themeIndex, 0, 10)], true, HitAction::SettingTheme, L"Theme: Cycle 11 themes"});
     sets.push_back({m.settings.dockedNotch ? L"Notch" : L"Pill", m.settings.dockedNotch, HitAction::SettingShape, L"Notch vs Pill"});
@@ -2499,7 +2586,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
     sets.push_back({m.settings.compactPill ? L"Slim" : L"Std", m.settings.compactPill, HitAction::SettingCompact, L"Compact micro-pill"});
     sets.push_back({kPosModes[std::clamp(m.settings.posMode, 0, 6)], m.settings.posMode != 1, HitAction::SettingPosMode, L"Island position"});
     sets.push_back({m.settings.wallpaperSync ? L"WallSync" : L"FixedCol", m.settings.wallpaperSync, HitAction::SettingWallSync, L"Adaptive color sync"});
-    sets.push_back({m.settings.useCustomAccent ? L"Custom" : L"ThemeCol", m.settings.useCustomAccent, HitAction::SettingCustomAccent, L"Custom accent toggle"});
+    sets.push_back({custLbl, m.settings.useCustomAccent, HitAction::SettingCustomAccent, L"Custom accent color"});
     if (m.monitorCount > 1) {
         wchar_t monLbl[24];
         swprintf_s(monLbl, L"Mon %d", (m.settings.monitorIndex % m.monitorCount) + 1);
@@ -2533,7 +2620,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
         idx++;
     }
 
-    if (hoverHint) {
+    if (hoverHint && m.settings.showHoverTooltips) {
         D2D1_RECT_F hintPill{body.left + 40, bar.top - 22, body.right - 40, bar.top - 2};
         FillRoundRect(hintPill, 6.0f, WithAlpha(pal.bgBot, 0.92f));
         StrokeRoundRect(hintPill, 6.0f, WithAlpha(accent, 0.45f), 0.9f);

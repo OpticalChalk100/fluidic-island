@@ -322,6 +322,8 @@ private:
         bool visible = false;
     };
     TooltipInfo tooltip_;
+    HitAction lastHoverAction_ = HitAction::None;
+    int lastHoverPayload_ = 0;
 
     // Press feedback
     struct PressFeedbackInfo {
