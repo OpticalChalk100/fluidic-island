@@ -275,7 +275,7 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     SetTimer(hwnd_, TIMER_IDLE, 1000, nullptr);
-    SetTimer(hwnd_, TIMER_FG, 70, nullptr);
+    SetTimer(hwnd_, TIMER_FG, 35, nullptr);
     EnsureFastTimer();
 
     {
@@ -1236,6 +1236,8 @@ void FluidicIslandApp::Tick() {
     assistant_.Tick(dt);
     model.aiSubTab = aiSubTab_;
     model.aiState = assistant_.GetSnapshot();
+    model.whisperAvailable = assistant_.IsWhisperAvailable();
+    model.whisperDownloading = assistant_.IsWhisperDownloading();
     if (expanded_ && activeTab_ == IslandTab::AI) {
         model.vaultFolders = vault_.GetFolders();
         model.vaultDeadlines = vault_.GetDeadlines();
@@ -2080,6 +2082,10 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
         case HitAction::AiRemoveGuide:
             vault_.RemoveGuide(static_cast<size_t>(hz.payload));
             break;
+        case HitAction::AiInstallWhisper:
+            assistant_.InstallWhisperAsync();
+            ShowToast(L"Setting up Whisper...");
+            break;
         default: break;
     }
 }
@@ -2152,36 +2158,56 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             if (wp == TIMER_FG) {
+                // Exact port of companion/src/voice/ptt-chord.js + companion/src/dictate.js
                 bool lc = (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0;
+                bool rc = (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
                 bool la = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
-                bool extraKey = ((GetAsyncKeyState(VK_SPACE) | GetAsyncKeyState(VK_LSHIFT) |
-                                  GetAsyncKeyState('V') | GetAsyncKeyState('D') | GetAsyncKeyState('P') |
-                                  GetAsyncKeyState('K') | GetAsyncKeyState('M') | GetAsyncKeyState('I') |
-                                  GetAsyncKeyState(VK_DELETE) | GetAsyncKeyState(VK_TAB)) & 0x8000) != 0;
-                auto nowK = std::chrono::steady_clock::now();
-                if (lc && la) {
-                    if (extraKey) {
-                        ctrlAltCancel_ = true;
-                    } else if (!ctrlAltDown_) {
-                        ctrlAltDown_ = true;
-                        ctrlAltCancel_ = false;
-                        ctrlAltDownAt_ = nowK;
-                    } else if (!ctrlAltCancel_ && !ctrlAltHolding_ &&
-                               std::chrono::duration_cast<std::chrono::milliseconds>(nowK - ctrlAltDownAt_).count() >= 220) {
+                bool ra = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+                bool ctrl = lc || rc || ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
+                bool alt  = la || ra || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
+                bool win  = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+                bool shf  = ((GetAsyncKeyState(VK_LSHIFT) | GetAsyncKeyState(VK_RSHIFT) | GetAsyncKeyState(VK_SHIFT)) & 0x8000) != 0;
+                bool altGr = lc && ra && !la && !rc;
+                bool extraKey = ((GetAsyncKeyState(VK_SPACE) | GetAsyncKeyState('V') | GetAsyncKeyState('D') |
+                                  GetAsyncKeyState('P') | GetAsyncKeyState('K') | GetAsyncKeyState('M') |
+                                  GetAsyncKeyState('I') | GetAsyncKeyState(VK_DELETE) | GetAsyncKeyState(VK_TAB)) & 0x8000) != 0;
+
+                // 1. Ctrl+Alt Push-to-Talk: starts immediately on down so first syllables are never clipped!
+                if (ctrl && alt && !altGr && !win && !shf && !extraKey) {
+                    if (!ctrlAltHolding_ && !ctrlAltCancel_) {
                         ctrlAltHolding_ = true;
+                        ctrlAltDownAt_ = std::chrono::steady_clock::now();
                         assistant_.BeginHoldVoiceAsk();
                         EnsureFastTimer();
                         Tick();
                     }
                 } else {
                     if (ctrlAltHolding_) {
+                        auto heldMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - ctrlAltDownAt_).count();
                         ctrlAltHolding_ = false;
-                        assistant_.StopAudioCaptureAndRun(false);
+                        // Cancel if user hit a 3rd key or merely tapped <300ms (TAP_MS)
+                        assistant_.StopAudioCaptureAndRun(extraKey || heldMs < 300);
                         EnsureFastTimer();
                         Tick();
                     }
-                    ctrlAltDown_ = false;
-                    ctrlAltCancel_ = false;
+                    ctrlAltCancel_ = extraKey;
+                }
+
+                // 2. Ctrl+Win Push-to-Dictate (exact companion/src/dictate.js chord)
+                if (ctrl && win && !alt && !shf && !extraKey) {
+                    if (!ctrlWinHolding_) {
+                        ctrlWinHolding_ = true;
+                        ctrlAltDownAt_ = std::chrono::steady_clock::now();
+                        assistant_.BeginHoldDictation();
+                        EnsureFastTimer();
+                        Tick();
+                    }
+                } else if (ctrlWinHolding_) {
+                    auto heldMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - ctrlAltDownAt_).count();
+                    ctrlWinHolding_ = false;
+                    assistant_.StopAudioCaptureAndRun(extraKey || heldMs < 300);
+                    EnsureFastTimer();
+                    Tick();
                 }
 
                 bool activeNow = (store_.GetSettings().posMode == 0) && CheckBrowserDodgeActive();

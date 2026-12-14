@@ -16,14 +16,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// Explicit SAPI GUIDs so MinGW links cleanly without extra SDK import libs
+// Explicit SAPI Voice GUIDs so MinGW links cleanly without extra SDK import libs
 const CLSID kClsidSpVoice        = {0x96749377, 0x3391, 0x11D2, {0x9E, 0xE3, 0x00, 0xC0, 0x4F, 0x79, 0x73, 0x96}};
 const IID   kIidISpVoice         = {0x6C44DF74, 0x72B9, 0x4992, {0xA1, 0xEC, 0xEF, 0x99, 0x6E, 0x04, 0x22, 0xD4}};
-const CLSID kClsidInprocReco     = {0x41B89B6B, 0x9399, 0x11D2, {0x96, 0x23, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28}};
-const IID   kIidISpRecognizer    = {0xC2B5F241, 0xDAA0, 0x4507, {0x9E, 0x16, 0x5A, 0x1E, 0xAA, 0x2B, 0x7A, 0x5C}};
-const CLSID kClsidSpStream       = {0x715D9C59, 0x4442, 0x11D2, {0x96, 0x05, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28}};
-const IID   kIidISpStream        = {0x12E3CCA9, 0x7518, 0x44C5, {0xA5, 0xE7, 0xBA, 0x5A, 0x79, 0xCB, 0x92, 0x9E}};
-const GUID  kSpdfIdWaveFormatEx  = {0xC31ADBAE, 0x527F, 0x4FF5, {0xA2, 0x30, 0xF6, 0x2B, 0xB6, 0x1F, 0xF7, 0x0C}};
 
 std::wstring ToLowerW(const std::wstring& s) {
     std::wstring o = s;
@@ -36,89 +31,6 @@ std::wstring TrimW(const std::wstring& s) {
     if (a == std::wstring::npos) return {};
     size_t b = s.find_last_not_of(L" \t\r\n");
     return s.substr(a, b - a + 1);
-}
-
-bool SapiTranscribeWavOffline(const std::vector<uint8_t>& wavBytes, std::wstring& outText) {
-    outText.clear();
-    if (wavBytes.size() <= 44) return false;
-
-    wchar_t tmpDir[MAX_PATH]{}, tmpWav[MAX_PATH]{};
-    GetTempPathW(MAX_PATH, tmpDir);
-    swprintf_s(tmpWav, L"%sfi_stt_%llu.wav", tmpDir, GetTickCount64());
-    {
-        std::ofstream wf(fs::path(tmpWav), std::ios::binary | std::ios::trunc);
-        if (!wf) return false;
-        wf.write(reinterpret_cast<const char*>(wavBytes.data()), static_cast<std::streamsize>(wavBytes.size()));
-    }
-
-    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    bool ok = false;
-    {
-        ComPtr<ISpRecognizer> rec;
-        ComPtr<ISpStream> stm;
-        ComPtr<ISpRecoContext> ctx;
-        ComPtr<ISpRecoGrammar> gram;
-        WAVEFORMATEX wfx{};
-        wfx.wFormatTag = WAVE_FORMAT_PCM;
-        wfx.nChannels = 1;
-        wfx.nSamplesPerSec = 16000;
-        wfx.wBitsPerSample = 16;
-        wfx.nBlockAlign = 2;
-        wfx.nAvgBytesPerSec = 32000;
-
-        if (SUCCEEDED(CoCreateInstance(kClsidInprocReco, nullptr, CLSCTX_ALL, kIidISpRecognizer, reinterpret_cast<void**>(rec.Put()))) && rec &&
-            SUCCEEDED(CoCreateInstance(kClsidSpStream, nullptr, CLSCTX_ALL, kIidISpStream, reinterpret_cast<void**>(stm.Put()))) && stm &&
-            SUCCEEDED(stm->BindToFile(tmpWav, SPFM_OPEN_READONLY, nullptr, nullptr, 0)) &&
-            SUCCEEDED(rec->SetInput(stm.Get(), TRUE)) &&
-            SUCCEEDED(rec->CreateRecoContext(ctx.Put())) && ctx &&
-            SUCCEEDED(ctx->SetInterest(SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_HYPOTHESIS) | SPFEI(SPEI_END_SR_STREAM),
-                                       SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_HYPOTHESIS) | SPFEI(SPEI_END_SR_STREAM))) &&
-            SUCCEEDED(ctx->CreateGrammar(1, gram.Put())) && gram &&
-            SUCCEEDED(gram->LoadDictation(nullptr, SPLO_STATIC)) &&
-            SUCCEEDED(gram->SetDictationState(SPRS_ACTIVE))) {
-
-            std::wstring combined, lastHyp;
-            DWORD startMs = GetTickCount();
-            bool done = false;
-            while (!done && (GetTickCount() - startMs) < 6000) {
-                ctx->WaitForNotifyEvent(800);
-                SPEVENT ev{};
-                ULONG fetched = 0;
-                while (ctx->GetEvents(1, &ev, &fetched) == S_OK && fetched > 0) {
-                    if (ev.eEventId == SPEI_RECOGNITION && ev.lParam) {
-                        ISpRecoResult* res = reinterpret_cast<ISpRecoResult*>(ev.lParam);
-                        LPWSTR txt = nullptr;
-                        if (SUCCEEDED(res->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &txt, nullptr)) && txt) {
-                            if (!combined.empty()) combined += L" ";
-                            combined += txt;
-                            CoTaskMemFree(txt);
-                        }
-                    } else if (ev.eEventId == SPEI_HYPOTHESIS && ev.lParam) {
-                        ISpRecoResult* res = reinterpret_cast<ISpRecoResult*>(ev.lParam);
-                        LPWSTR txt = nullptr;
-                        if (SUCCEEDED(res->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &txt, nullptr)) && txt) {
-                            lastHyp = txt;
-                            CoTaskMemFree(txt);
-                        }
-                    } else if (ev.eEventId == SPEI_END_SR_STREAM) {
-                        done = true;
-                    }
-                    if ((ev.elParamType == SPET_LPARAM_IS_OBJECT || ev.elParamType == SPET_LPARAM_IS_POINTER) && ev.lParam) {
-                        if (ev.elParamType == SPET_LPARAM_IS_OBJECT) reinterpret_cast<IUnknown*>(ev.lParam)->Release();
-                        else CoTaskMemFree(reinterpret_cast<void*>(ev.lParam));
-                    }
-                }
-            }
-            if (combined.empty() && !lastHyp.empty()) combined = lastHyp;
-            outText = TrimW(combined);
-            ok = !outText.empty();
-            gram->SetDictationState(SPRS_INACTIVE);
-            stm->Close();
-        }
-    }
-    if (SUCCEEDED(hrCo)) CoUninitialize();
-    DeleteFileW(tmpWav);
-    return ok;
 }
 
 std::string Base64Encode(const uint8_t* data, size_t len) {
@@ -408,11 +320,21 @@ void AssistantEngine::Init(HWND notifyHwnd, KnowledgeVault* vault, ScreenOverlay
     cb_ = std::move(cb);
     shuttingDown_ = false;
     LoadSecretConfig();
+    whisper_.Init();
+    whisper_.WarmAsync();
 }
 
 void AssistantEngine::Shutdown() {
     shuttingDown_ = true;
     StopAudioCaptureAndRun(true);
+    whisper_.Shutdown();
+}
+
+void AssistantEngine::InstallWhisperAsync() {
+    whisper_.EnsureInstalledAsync([this](const std::wstring& msg) {
+        if (cb_.showToast) cb_.showToast(msg);
+        NotifyChanged();
+    });
 }
 
 void AssistantEngine::NotifyChanged() {
@@ -729,6 +651,80 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         outOutcome = L"Started 3m Speaking Practice";
         return true;
     }
+
+    // Port of companion/src/reflex/soundslike.js: fuzzy match "open/launch/start <app>"
+    static const wchar_t* kOpenVerbs[] = {L"open up ", L"pull up ", L"bring up ", L"switch to ", L"launch ", L"start ", L"open "};
+    std::wstring target;
+    for (const wchar_t* v : kOpenVerbs) {
+        size_t pos = lc.find(v);
+        if (pos != std::wstring::npos && pos < 20) {
+            target = TrimW(lc.substr(pos + wcslen(v)));
+            break;
+        }
+    }
+    if (!target.empty()) {
+        // Strip trailing "for me", "please", "now", "app"
+        for (const wchar_t* tail : {L" please", L" app", L" now", L" for me", L".", L"!", L"?"}) {
+            size_t tlen = wcslen(tail);
+            if (target.size() > tlen && target.compare(target.size() - tlen, tlen, tail) == 0) {
+                target = TrimW(target.substr(0, target.size() - tlen));
+            }
+        }
+        struct BuiltinApp { const wchar_t* alias; const wchar_t* cmd; const wchar_t* label; };
+        static const BuiltinApp kApps[] = {
+            {L"spotify", L"spotify:", L"Spotify"},
+            {L"brave", L"brave.exe", L"Brave"},
+            {L"chrome", L"chrome.exe", L"Chrome"},
+            {L"edge", L"msedge.exe", L"Edge"},
+            {L"discord", L"discord:", L"Discord"},
+            {L"whatsapp", L"whatsapp:", L"WhatsApp"},
+            {L"vscode", L"code", L"VS Code"},
+            {L"visualstudiocode", L"code", L"VS Code"},
+            {L"explorer", L"explorer.exe", L"File Explorer"},
+            {L"taskmanager", L"taskmgr.exe", L"Task Manager"},
+            {L"terminal", L"wt.exe", L"Terminal"},
+            {L"cmd", L"cmd.exe", L"Command Prompt"},
+            {L"paint", L"mspaint.exe", L"Paint"},
+            {L"word", L"winword.exe", L"Word"},
+            {L"excel", L"excel.exe", L"Excel"},
+            {L"powerpoint", L"powerpnt.exe", L"PowerPoint"},
+        };
+        auto squash = [](const std::wstring& s) {
+            std::wstring o;
+            for (wchar_t c : s) if ((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9')) o.push_back(c);
+            return o;
+        };
+        auto levDist = [](const std::wstring& a, const std::wstring& b) {
+            size_t m = a.size(), n = b.size();
+            std::vector<size_t> prev(n + 1), cur(n + 1);
+            for (size_t j = 0; j <= n; ++j) prev[j] = j;
+            for (size_t i = 1; i <= m; ++i) {
+                cur[0] = i;
+                for (size_t j = 1; j <= n; ++j) {
+                    size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+                    cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
+                }
+                prev.swap(cur);
+            }
+            return prev[n];
+        };
+        std::wstring sqT = squash(target);
+        double bestScore = 0.0;
+        const BuiltinApp* bestApp = nullptr;
+        if (sqT.size() >= 3) {
+            for (const auto& ap : kApps) {
+                std::wstring sqA = ap.alias;
+                size_t mx = std::max(sqT.size(), sqA.size());
+                double sim = 1.0 - static_cast<double>(levDist(sqT, sqA)) / static_cast<double>(mx);
+                if (sim > bestScore) { bestScore = sim; bestApp = &ap; }
+            }
+        }
+        if (bestApp && bestScore >= 0.60) {
+            ShellExecuteW(nullptr, L"open", bestApp->cmd, nullptr, nullptr, SW_SHOWNORMAL);
+            outOutcome = std::wstring(L"Opened ") + bestApp->label;
+            return true;
+        }
+    }
     return false;
 }
 
@@ -875,10 +871,9 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
         }
     }
 
-    // Append 250ms trailing silence so SAPI finishes the last word cleanly
-    samples.insert(samples.end(), 4000, 0);
+    // Append tiny 150ms silence tail cleanly
+    samples.insert(samples.end(), 2400, 0);
 
-    auto wav = BuildWavFromPcm16(samples, 16000);
     {
         std::lock_guard<std::mutex> lk(mu_);
         phase_ = AssistantPhase::Thinking;
@@ -886,8 +881,8 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
     }
     NotifyChanged();
 
-    std::thread([this, w = std::move(wav), dictMode]() mutable {
-        HandleAudioFinished(std::move(w), dictMode);
+    std::thread([this, pcm = std::move(samples), dictMode]() mutable {
+        HandleAudioFinished(std::move(pcm), dictMode);
     }).detach();
 }
 
@@ -901,6 +896,14 @@ void AssistantEngine::BeginHoldVoiceAsk() {
         if (capturing_) return;
     }
     ToggleVoiceAsk();
+}
+
+void AssistantEngine::BeginHoldDictation() {
+    {
+        std::lock_guard<std::mutex> lk(audioMu_);
+        if (capturing_) return;
+    }
+    ToggleDictation();
 }
 
 void AssistantEngine::ToggleVoiceAsk() {
@@ -1007,103 +1010,51 @@ bool AssistantEngine::PasteDictationText(const std::wstring& text) {
     return true;
 }
 
-void AssistantEngine::HandleAudioFinished(std::vector<uint8_t> wavBytes, bool dictationMode) {
-    if (dictationMode) {
-        std::wstring transcript;
-        AiProvider prv;
-        std::wstring key;
-        { std::lock_guard<std::mutex> lk(mu_); prv = provider_; key = apiKey_; }
+void AssistantEngine::HandleAudioFinished(std::vector<int16_t> samples, bool dictationMode) {
+    std::wstring transcript;
+    std::wstring wErr;
 
-        bool ok = false;
-        if (prv == AiProvider::OpenAI && !key.empty()) {
+    // 1. Primary: Local Nūs Whisper (whisper-server / whisper-cli, zero API key!)
+    if (whisper_.IsAvailable()) {
+        whisper_.TranscribePcm16(samples, dictationMode, transcript, wErr);
+    }
+
+    // 2. Cloud fallback if local Whisper missing or failed
+    AiProvider prv;
+    std::wstring key;
+    { std::lock_guard<std::mutex> lk(mu_); prv = provider_; key = apiKey_; }
+    if (transcript.empty() && !key.empty() && prv != AiProvider::OllamaLocal) {
+        auto wavBytes = BuildWavFromPcm16(samples, 16000);
+        if (prv == AiProvider::OpenAI) {
             std::string t8;
-            ok = HttpPostMultipartAudioOpenAI(key, wavBytes, t8);
-            transcript = TrimW(Utf8ToWide(t8));
-        } else if (prv == AiProvider::Gemini && !key.empty()) {
-            ok = CallAiTextOrVision(L"You are a verbatim speech-to-text transcriber. Output ONLY the exact spoken words cleanly punctuated, with no commentary or quotes.",
-                                    L"Transcribe the audio.", nullptr, nullptr, &wavBytes, "audio/wav", transcript);
+            if (HttpPostMultipartAudioOpenAI(key, wavBytes, t8)) transcript = TrimW(Utf8ToWide(t8));
+        } else if (prv == AiProvider::Gemini) {
+            CallAiTextOrVision(L"Transcribe this audio verbatim. Output ONLY the exact spoken words cleanly punctuated, with no commentary.",
+                               L"Transcribe audio.", nullptr, nullptr, &wavBytes, "audio/wav", transcript);
             transcript = TrimW(transcript);
         }
-        if (!ok || transcript.empty()) {
-            ok = SapiTranscribeWavOffline(wavBytes, transcript);
-        }
+    }
 
+    if (dictationMode) {
         {
             std::lock_guard<std::mutex> lk(mu_);
             phase_ = AssistantPhase::Idle;
-            if (ok && !transcript.empty()) {
+            if (!transcript.empty()) {
                 lastPrompt_ = L"[Dictated]";
                 lastReply_ = transcript;
             }
         }
-        if (ok && !transcript.empty()) {
+        if (!transcript.empty()) {
             if (PasteDictationText(transcript)) {
                 if (cb_.showToast) cb_.showToast(L"Pasted dictation");
             } else {
                 if (cb_.showToast) cb_.showToast(L"Dictation ready (focus text box)");
             }
         } else {
-            if (cb_.showToast) cb_.showToast(L"No speech heard");
+            if (cb_.showToast) cb_.showToast(wErr == L"whisper_not_installed" ? L"Install Whisper in AI -> Setup" : L"No speech heard");
         }
         NotifyChanged();
         return;
-    }
-
-    // Voice Ask or Coach turn
-    std::wstring transcript;
-    AiProvider prv;
-    std::wstring key;
-    { std::lock_guard<std::mutex> lk(mu_); prv = provider_; key = apiKey_; }
-    if (prv == AiProvider::OpenAI && !key.empty()) {
-        std::string t8;
-        if (HttpPostMultipartAudioOpenAI(key, wavBytes, t8)) transcript = TrimW(Utf8ToWide(t8));
-    } else if (prv == AiProvider::Gemini && !key.empty()) {
-        std::wstring combined;
-        if (CallAiTextOrVision(L"First line: TRANSCRIPT|<exact words spoken>. Second line onward: concise helpful answer (max 2 sentences). If Speaking Practice is active, reply: STRENGTH|<1 thing done well>\\nTIP|<1 short next-try tip>.",
-                               coach_.active ? L"Speaking coach turn." : L"Respond to spoken request.",
-                               nullptr, nullptr, &wavBytes, "audio/wav", combined)) {
-            size_t nl = combined.find(L'\n');
-            std::wstring first = (nl != std::wstring::npos) ? combined.substr(0, nl) : combined;
-            if (first.rfind(L"TRANSCRIPT|", 0) == 0) {
-                transcript = TrimW(first.substr(11));
-                std::wstring rest = (nl != std::wstring::npos) ? TrimW(combined.substr(nl + 1)) : L"";
-                std::wstring reflexOut;
-                if (TryLocalReflex(transcript, reflexOut)) {
-                    std::lock_guard<std::mutex> lk(mu_);
-                    phase_ = AssistantPhase::Idle;
-                    lastPrompt_ = transcript;
-                    lastReply_ = reflexOut;
-                    lastAction_ = reflexOut;
-                    if (vault_) vault_->AppendDiary(transcript, reflexOut);
-                    NotifyChanged();
-                    return;
-                }
-                if (!rest.empty()) {
-                    {
-                        std::lock_guard<std::mutex> lk(mu_);
-                        phase_ = AssistantPhase::Idle;
-                        lastPrompt_ = transcript;
-                        lastReply_ = rest;
-                        if (coach_.active) {
-                            size_t sp = rest.find(L"STRENGTH|");
-                            size_t tp = rest.find(L"TIP|");
-                            if (sp != std::wstring::npos) coach_.lastStrength = rest.substr(sp + 9, (tp != std::wstring::npos && tp > sp) ? tp - sp - 9 : 80);
-                            if (tp != std::wstring::npos) coach_.lastTip = rest.substr(tp + 4);
-                        }
-                        if (vault_) vault_->AppendDiary(transcript, rest);
-                        if (voiceReply_) SpeakTextAsync(rest);
-                    }
-                    NotifyChanged();
-                    return;
-                }
-            } else {
-                transcript = combined;
-            }
-        }
-    }
-
-    if (transcript.empty()) {
-        SapiTranscribeWavOffline(wavBytes, transcript);
     }
 
     if (!transcript.empty()) {
@@ -1130,9 +1081,13 @@ void AssistantEngine::HandleAudioFinished(std::vector<uint8_t> wavBytes, bool di
     } else {
         std::lock_guard<std::mutex> lk(mu_);
         phase_ = AssistantPhase::Idle;
-        lastReply_ = key.empty()
-            ? L"No speech heard offline. Try speaking clearly (e.g. 'open downloads'), or paste an API key in AI -> Setup & Keys."
-            : L"Voice request failed — check your internet connection or API key in AI -> Setup & Keys.";
+        if (wErr == L"too_quiet") lastReply_ = L"Mic was too quiet or muted — check microphone input.";
+        else if (wErr == L"whisper_not_installed" && key.empty()) {
+            lastReply_ = L"Installing offline Whisper model... check AI -> Setup & Keys.";
+            whisper_.EnsureInstalledAsync(nullptr);
+        } else {
+            lastReply_ = L"Didn't catch clear words — hold Ctrl+Alt and speak naturally.";
+        }
         NotifyChanged();
     }
 }

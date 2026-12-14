@@ -3013,11 +3013,16 @@ void IslandRenderer::DrawAiTab(const RenderModel& m, const D2D1_RECT_F& body) {
     DrawTextStr(m.aiState.voiceReply ? L"Voice: ON" : L"Voice: OFF", fmtMicro_, vB, pal.textPrimary);
     AddHit(vB, HitAction::AiToggleVoiceReply, 0);
 
+    D2D1_RECT_F wB{card.left + 14, card.top + 66, card.left + 214, card.top + 90};
+    FillRoundRect(wB, 8.0f, m.whisperAvailable ? WithAlpha(D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f), 0.24f) : WithAlpha(accent, 0.22f));
+    DrawTextStr(m.whisperDownloading ? L"Whisper: Downloading..." : (m.whisperAvailable ? L"Whisper Offline (b4938): Ready" : L"Install Offline Whisper (57 MB)"),
+                fmtMicro_, wB, pal.textPrimary);
+    AddHit(wB, HitAction::AiInstallWhisper, 0);
+
     DrawTextStr(
-        L"One-Hand FluidicIsland Hotkeys (Windows hides Fn in hardware):\n"
-        L"• Hold Ctrl+Alt : Push-to-Talk Voice Ask (release to send!)  • Alt+` : Expand Island\n"
-        L"• Alt+X : Dictate straight into active box                    • Alt+Q : Point & Lasso\n"
-        L"• Ctrl+Alt+K : Red Pen Check My Work                          • Ctrl+Shift+Space : Panic Stop\n"
-        L"• Drag any PDF / .docx / .md onto Shelf -> click Vault+ to extract course deadlines!",
-        fmtSmall_, {card.left + 14, card.top + 74, card.right - 14, card.bottom - 10}, pal.textSecondary);
+        L"One-Hand FluidicIsland Hotkeys (from potlakai/nus-companion ptt-chord):\n"
+        L"• Hold Ctrl+Alt : Push-to-Talk Voice Ask (release to send!)   • Alt+` : Expand Island\n"
+        L"• Hold Ctrl+Win (or Alt+X) : Dictate into focused text box    • Alt+Q : Point & Lasso\n"
+        L"• Ctrl+Alt+K : Red Pen Check My Work                          • Ctrl+Shift+Space : Panic Stop",
+        fmtSmall_, {card.left + 14, card.top + 96, card.right - 14, card.bottom - 8}, pal.textSecondary);
 }

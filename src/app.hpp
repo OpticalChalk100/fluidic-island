@@ -141,6 +141,7 @@ public:
     bool ctrlAltDown_ = false;
     bool ctrlAltCancel_ = false;
     bool ctrlAltHolding_ = false;
+    bool ctrlWinHolding_ = false;
     std::chrono::steady_clock::time_point ctrlAltDownAt_{};
     bool hasWallpaperAccent_ = false;
     D2D1_COLOR_F wallpaperAccent_{0.35f, 0.80f, 1.00f, 1.0f};

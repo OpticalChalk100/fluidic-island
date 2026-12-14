@@ -112,7 +112,8 @@ enum class HitAction {
     AiToggleVoiceReply,
     AiAskFirstAccept,
     AiAskFirstDecline,
-    AiRemoveGuide    // payload: idx
+    AiRemoveGuide,    // payload: idx
+    AiInstallWhisper
 };
 
 struct HitZone {
@@ -241,6 +242,8 @@ struct RenderModel {
     MorningConfig morning;
     bool morningBannerActive = false;
     float morningCountdownSec = 0.0f;
+    bool whisperAvailable = false;
+    bool whisperDownloading = false;
 };
 
 class IslandRenderer {

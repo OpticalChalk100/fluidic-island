@@ -3,6 +3,7 @@
 #include <mmsystem.h>
 #include "knowledge_vault.hpp"
 #include "screen_overlay.hpp"
+#include "nus_whisper.hpp"
 #include <functional>
 
 enum class AiProvider : int {
@@ -91,12 +92,17 @@ public:
     void SetVoiceReply(bool on);
     void CycleProvider();
 
-    // Voice & Dictation
+    // Voice & Dictation (powered by Nus whisper.cpp engine + cloud fallback)
     void ToggleVoiceAsk();
     void BeginHoldVoiceAsk();
+    void BeginHoldDictation();
     void ToggleDictation();
     void StopAudioCaptureAndRun(bool cancel = false);
     bool IsCapturing() const;
+    bool IsWhisperAvailable() const { return whisper_.IsAvailable(); }
+    bool IsWhisperDownloading() const { return whisper_.IsDownloading(); }
+    std::wstring WhisperStatus() const { return whisper_.StatusText(); }
+    void InstallWhisperAsync();
 
     // Queries, Point-and-Ask, Red Pen, Routines
     void SubmitAsk(const std::wstring& text);
@@ -127,7 +133,7 @@ private:
 
     static bool StartWaveCapture(AssistantEngine* self);
     void WaveCaptureLoop(HANDLE ev, HWAVEIN hwi);
-    void HandleAudioFinished(std::vector<uint8_t> wavBytes, bool dictationMode);
+    void HandleAudioFinished(std::vector<int16_t> samples, bool dictationMode);
 
     bool CallAiTextOrVision(const std::wstring& systemPrompt, const std::wstring& userPrompt,
                             const std::vector<uint8_t>* imageBytes, const char* imageMime,
@@ -144,6 +150,7 @@ private:
     HWND notifyHwnd_ = nullptr;
     KnowledgeVault* vault_ = nullptr;
     ScreenOverlay* overlay_ = nullptr;
+    NusWhisper whisper_;
     AssistantCallbacks cb_;
 
     mutable std::mutex mu_;
