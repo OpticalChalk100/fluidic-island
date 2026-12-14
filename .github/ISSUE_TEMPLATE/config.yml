@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Ideas & Showcases (Discussions)
-    url: https://github.com/OpticalChalk100/pulse-island/discussions
+    url: https://github.com/OpticalChalk100/fluidic-island/discussions
     about: Ask questions, share setups, or discuss new widget tabs
-  - name: PulseWall Companion
-    url: https://github.com/OpticalChalk100/pulse-wall
+  - name: FluidicWall Companion
+    url: https://github.com/OpticalChalk100/fluidic-wall
     about: Looking for the matching live wallpaper & floating dock engine?

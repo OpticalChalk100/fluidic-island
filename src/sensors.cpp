@@ -36,7 +36,7 @@ uint64_t FtToU64(const FILETIME& ft) {
     return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
 }
 
-// Detect genuine fullscreen window on PulseIsland's monitor using the same Z-order and style checks as PulseWall.
+// Detect genuine fullscreen window on FluidicIsland's monitor using the same Z-order and style checks as FluidicWall.
 static bool IsAnyWindowTrueFullscreen(HWND selfHwnd) {
     HMONITOR targetMon = selfHwnd ? MonitorFromWindow(selfHwnd, MONITOR_DEFAULTTONEAREST)
                                   : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
@@ -107,8 +107,8 @@ static bool IsAnyWindowTrueFullscreen(HWND selfHwnd) {
         GetClassNameW(h, cls, 128);
         if (_wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0 ||
             _wcsicmp(cls, L"Shell_TrayWnd") == 0 || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
-            _wcsicmp(cls, L"SHELLDLL_DefView") == 0 || _wcsicmp(cls, L"PulseIslandStageWnd") == 0 ||
-            wcsncmp(cls, L"PulseWall", 9) == 0 ||
+            _wcsicmp(cls, L"SHELLDLL_DefView") == 0 || _wcsicmp(cls, L"FluidicIslandStageWnd") == 0 ||
+            wcsncmp(cls, L"FluidicWall", 11) == 0 ||
             _wcsicmp(cls, L"Windows.UI.Core.CoreWindow") == 0 ||
             _wcsicmp(cls, L"NotifyIconOverflowWindow") == 0 ||
             _wcsicmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0 ||
@@ -301,7 +301,7 @@ AiToolStatus ReadAiToolStatus() {
 int MeasurePingMs() {
     HANDLE icmp = IcmpCreateFile();
     if (icmp == INVALID_HANDLE_VALUE) return -1;
-    char sendData[16] = "PulseIslandPing";
+    char sendData[] = "FluidicIslandPing";
     uint8_t replyBuf[sizeof(ICMP_ECHO_REPLY) + 32]{};
     DWORD n = IcmpSendEcho(icmp, htonl(0x01010101u), sendData, sizeof(sendData), nullptr, replyBuf, sizeof(replyBuf), 800);
     if (n == 0) {

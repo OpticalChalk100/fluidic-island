@@ -1,6 +1,6 @@
 #include "resource.h"
 
-IDI_PULSEISLAND ICON "pulseisland.ico"
+IDI_FLUIDICISLAND ICON "fluidicisland.ico"
 
 // Version information
 1 VERSIONINFO
@@ -16,13 +16,13 @@ BEGIN
     BEGIN
         BLOCK "040904E4"
         BEGIN
-            VALUE "CompanyName", "PulseIsland"
-            VALUE "FileDescription", "PulseIsland - Dynamic Island for Windows"
+            VALUE "CompanyName", "FluidicIsland"
+            VALUE "FileDescription", "FluidicIsland - Dynamic Island for Windows"
             VALUE "FileVersion", "1.0.0.0"
-            VALUE "InternalName", "PulseIsland.exe"
-            VALUE "LegalCopyright", "Copyright © 2026 PulseIsland"
-            VALUE "OriginalFilename", "PulseIsland.exe"
-            VALUE "ProductName", "PulseIsland"
+            VALUE "InternalName", "FluidicIsland.exe"
+            VALUE "LegalCopyright", "Copyright © 2026 FluidicIsland"
+            VALUE "OriginalFilename", "FluidicIsland.exe"
+            VALUE "ProductName", "FluidicIsland"
             VALUE "ProductVersion", "1.0.0.0"
         END
     END

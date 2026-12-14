@@ -7,10 +7,10 @@
 #include "extras.hpp"
 #include "uia_provider.hpp"
 
-class PulseIslandApp {
+class FluidicIslandApp {
 public:
-    PulseIslandApp();
-    ~PulseIslandApp();
+    FluidicIslandApp();
+    ~FluidicIslandApp();
 
     bool Init(HINSTANCE hInst);
     int Run();
@@ -128,7 +128,7 @@ public:
     int systemSubTab_ = 0;
     bool hasWallpaperAccent_ = false;
     D2D1_COLOR_F wallpaperAccent_{0.35f, 0.80f, 1.00f, 1.0f};
-    bool hasPulseWallTheme_ = false;
+    bool hasFluidicWallTheme_ = false;
     int pulseWallStyle_ = -1;
     D2D1_COLOR_F pulseWallPrim_{0.22f, 0.78f, 0.98f, 1.0f};
     D2D1_COLOR_F pulseWallSec_{0.42f, 0.56f, 0.98f, 1.0f};
@@ -138,7 +138,7 @@ public:
     FILETIME lastLiveThemeMtime_{};
     std::chrono::steady_clock::time_point lastPwCheck_{};
     void RefreshWallpaperAccentAsync();
-    void RefreshPulseWallTheme();
+    void RefreshFluidicWallTheme();
 
     HitAction draggingAction_ = HitAction::None;
     D2D1_RECT_F draggingRect_{};
@@ -163,5 +163,5 @@ public:
     NOTIFYICONDATAW nid_{};
     HICON trayIcon_ = nullptr;
     bool trayAdded_ = false;
-    pulse_uia::UiaHost uia_;
+    fluidic_uia::UiaHost uia_;
 };

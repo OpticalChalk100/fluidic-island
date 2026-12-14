@@ -4,14 +4,14 @@
 #include <filesystem>
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\PulseIslandSingleInstance");
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\FluidicIslandSingleInstance");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         CloseHandle(mutex);
         return 0;
     }
 
     HRESULT hr = OleInitialize(nullptr);
-    PulseIslandApp app;
+    FluidicIslandApp app;
 
     // Parse command line for --add-to-shelf
     int argc = 0;

@@ -1,11 +1,11 @@
 name: Bug Report
-description: Report a bug, media sync glitch, or fullscreen behavior issue in PulseIsland
+description: Report a bug, media sync glitch, or fullscreen behavior issue in FluidicIsland
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: Thanks for testing PulseIsland! Fill out the details below so we can track it down quickly.
+      value: Thanks for testing FluidicIsland! Fill out the details below so we can track it down quickly.
   - type: textarea
     id: what-happened
     attributes:
@@ -26,7 +26,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: PulseIsland Version
+      label: FluidicIsland Version
       placeholder: v1.0.0 (Installer / Portable)
     validations:
       required: true
@@ -41,4 +41,4 @@ body:
     id: extra
     attributes:
       label: Screenshots or Startup Log (Optional)
-      description: You can check logs in %LOCALAPPDATA%\PulseIsland\startup.log (strip any personal notes before attaching).
+      description: You can check logs in %LOCALAPPDATA%\FluidicIsland\startup.log (strip any personal notes before attaching).

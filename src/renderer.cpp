@@ -6,7 +6,7 @@
 static void LogErr(const char* msg, HRESULT hr = S_OK) {
     wchar_t* lad = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &lad)) && lad) {
-        std::wstring d = std::wstring(lad) + L"\\PulseIsland";
+        std::wstring d = std::wstring(lad) + L"\\FluidicIsland";
         CreateDirectoryW(d.c_str(), nullptr);
         std::ofstream f(WideToUtf8(d + L"\\startup.log"), std::ios::app);
         f << msg << " hr=0x" << std::hex << (uint32_t)hr << "\n";
@@ -555,8 +555,8 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
 ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
     ThemePalette pal = GetPalette(m.settings.themeIndex);
 
-    // PulseWall theme takes highest priority — always match PulseWall's taskbar theme & keep vibrant glass glow
-    if (m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
+    // FluidicWall theme takes highest priority — always match FluidicWall's taskbar theme & keep vibrant glass glow
+    if (m.hasFluidicWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
         auto boostVibrant = [](D2D1_COLOR_F c) {
             float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
             if (lum < 0.56f) {
@@ -643,7 +643,7 @@ ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
                 pal.borderTop = LerpCol(pal.borderTop, pw.border, 0.45f);
             }
         }
-        // Fallback song blend only when PulseWall isn't already publishing live_theme.dat
+        // Fallback song blend only when FluidicWall isn't already publishing live_theme.dat
         if (!m.liveThemeSynced && m.settings.wallpaperSync && m.songBlend > 0.01f && !pal.isLight) {
             float k = std::clamp(m.songBlend, 0.0f, 1.0f);
             D2D1_COLOR_F ac = boostVibrant(m.adaptiveAccent);
@@ -764,7 +764,7 @@ D2D1_COLOR_F IslandRenderer::EffectiveAccent(const ThemePalette& pal, const Rend
     if (m.settings.useCustomAccent) {
         return pal.accent;
     }
-    if (m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
+    if (m.hasFluidicWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
         return pal.accent;
     }
     if (hasArtAccent_ && m.media.hasSession && m.media.isMusic && m.media.isPlaying) {
@@ -779,7 +779,7 @@ D2D1_COLOR_F IslandRenderer::EffectiveAccent(const ThemePalette& pal, const Rend
         }
         return artAccent_;
     }
-    if (m.hasPulseWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
+    if (m.hasFluidicWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
         return pal.accent;
     }
     if (m.settings.wallpaperSync && m.hasWallpaperAccent) {
@@ -1261,7 +1261,7 @@ void IslandRenderer::Render(const RenderModel& m) {
                     dc_->PushLayer(D2D1::LayerParameters(clipBounds, bodyGeo.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), clipLayer_.Get());
                     FillLinearGradientGeometry(bodyGeo.Get(), box, pal.bgTop, pal.bgMid, pal.bgBot);
 
-                    if (m.settings.themeIndex == 2 && !m.hasPulseWallTheme) {
+                    if (m.settings.themeIndex == 2 && !m.hasFluidicWallTheme) {
                         D2D1_GRADIENT_STOP cStops[2] = {{0.0f, D2D1::ColorF(0.98f, 0.42f, 0.72f, 0.16f)}, {1.0f, D2D1::ColorF(0.32f, 0.80f, 1.00f, 0.0f)}};
                         ComPtr<ID2D1GradientStopCollection> cc;
                         if (SUCCEEDED(dc_->CreateGradientStopCollection(cStops, 2, cc.Put()))) {

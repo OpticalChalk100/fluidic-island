@@ -24,12 +24,12 @@ jobs:
           $bin = (Get-ChildItem "$env:RUNNER_TEMP\llvm-mingw" -Directory | Select-Object -First 1).FullName + "\bin"
           Add-Content -Path $env:GITHUB_PATH -Value $bin
 
-      - name: Compile PulseIsland.exe
+      - name: Compile FluidicIsland.exe
         shell: powershell
         run: .\build.ps1
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PulseIsland-win64
-          path: build/PulseIsland.exe
+          name: FluidicIsland-win64
+          path: build/FluidicIsland.exe

@@ -164,14 +164,14 @@ struct RenderModel {
     WeatherInfo weather;
     bool hasWallpaperAccent = false;
     D2D1_COLOR_F wallpaperAccent{0.35f, 0.80f, 1.00f, 1.0f};
-    bool hasPulseWallTheme = false;
+    bool hasFluidicWallTheme = false;
     int pulseWallStyle = -1;
     D2D1_COLOR_F pulseWallPrim{0.22f, 0.78f, 0.98f, 1.0f};
     D2D1_COLOR_F pulseWallSec{0.42f, 0.56f, 0.98f, 1.0f};
     bool liveThemeSynced = false;
     bool liveThemePlaying = false;
 
-    // Three-layer theme blending (synced with PulseWall taskbar)
+    // Three-layer theme blending (synced with FluidicWall taskbar)
     bool dockFollowVideo = true;              // sample video frame colors when playing
     float songBlend = 0.0f;                   // 0..1 song cover color influence
     float audioBlend = 0.0f;                  // 0..1 audio/visualizer influence

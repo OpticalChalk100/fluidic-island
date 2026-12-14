@@ -1,2 +1,2 @@
 #pragma once
-#define IDI_PULSEISLAND 101
+#define IDI_FLUIDICISLAND 101

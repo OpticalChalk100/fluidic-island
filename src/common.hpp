@@ -98,7 +98,7 @@ inline std::wstring GetDataDir() {
     wchar_t* appData = nullptr;
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData)) && appData) {
-        dir = std::wstring(appData) + L"\\PulseIsland";
+        dir = std::wstring(appData) + L"\\FluidicIsland";
         CoTaskMemFree(appData);
     } else {
         dir = L".";

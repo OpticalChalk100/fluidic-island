@@ -12,7 +12,7 @@ $resObj = "$PSScriptRoot\build\resource.o"
 & $windres "$PSScriptRoot\src\resource.rc" -O coff -o $resObj
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$out = "$PSScriptRoot\build\PulseIsland.exe"
+$out = "$PSScriptRoot\build\FluidicIsland.exe"
 
 $sources = @(
     "$PSScriptRoot\src\main.cpp",

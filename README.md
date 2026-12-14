@@ -1,23 +1,23 @@
 <div align="center">
 
-<img src="assets/hero-preview.png" alt="PulseIsland Hero Preview" width="100%" />
+<img src="assets/hero-preview.png" alt="FluidicIsland Hero Preview" width="100%" />
 
-# PulseIsland
+# FluidicIsland
 
 **Ultra-lightweight pure-native C++20 Dynamic Island for Windows 10 / 11**
 
 Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET overhead (`~1.29 MB` single `.exe`).
 
-[![Windows CI](https://github.com/OpticalChalk100/pulse-island/actions/workflows/build.yml/badge.svg)](https://github.com/OpticalChalk100/pulse-island/actions/workflows/build.yml)
-[![Latest Release](https://img.shields.io/github/v/release/OpticalChalk100/pulse-island?label=Release&color=E6B441)](https://github.com/OpticalChalk100/pulse-island/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/OpticalChalk100/pulse-island/total?color=38ADEB)](https://github.com/OpticalChalk100/pulse-island/releases)
+[![Windows CI](https://github.com/OpticalChalk100/fluidic-island/actions/workflows/build.yml/badge.svg)](https://github.com/OpticalChalk100/fluidic-island/actions/workflows/build.yml)
+[![Latest Release](https://img.shields.io/github/v/release/OpticalChalk100/fluidic-island?label=Release&color=E6B441)](https://github.com/OpticalChalk100/fluidic-island/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/OpticalChalk100/fluidic-island/total?color=38ADEB)](https://github.com/OpticalChalk100/fluidic-island/releases)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0078D4)
 ![C++20](https://img.shields.io/badge/Built%20with-C%2B%2B20%20%2F%20Direct2D%20%2F%20UIA-659BD3)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-[**Download Installer (.exe)**](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-Setup-1.0.0.exe) ·
-[**Download Portable (.zip)**](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-v1.0.0-win64-portable.zip) ·
-[**Download Full Suite Bundle**](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseSuite-v1.0.0-win64.zip)
+[**Download Installer (.exe)**](https://github.com/OpticalChalk100/fluidic-island/releases/latest/download/FluidicIsland-Setup-1.0.0.exe) ·
+[**Download Portable (.zip)**](https://github.com/OpticalChalk100/fluidic-island/releases/latest/download/FluidicIsland-v1.0.0-win64-portable.zip) ·
+[**Download Full Suite Bundle**](https://github.com/OpticalChalk100/fluidic-island/releases/latest/download/FluidicSuite-v1.0.0-win64.zip)
 
 </div>
 
@@ -26,8 +26,8 @@ Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET 
 ## Live Interactive Pages
 
 <div align="center">
-  <img src="assets/preview-media.png" alt="PulseIsland Media Player Preview" width="49%" />
-  <img src="assets/preview-system.png" alt="PulseIsland System Telemetry Preview" width="49%" />
+  <img src="assets/preview-media.png" alt="FluidicIsland Media Player Preview" width="49%" />
+  <img src="assets/preview-system.png" alt="FluidicIsland System Telemetry Preview" width="49%" />
 </div>
 
 - **Collapsed Notch / Pill:** Live clock, playing track with album art thumbnail + 6-band beat equalizer, active timer readout, CPU/Battery indicator, and scroll wheel volume adjustment with OSD toast.
@@ -44,7 +44,7 @@ Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET 
 
 ## Smart Integration & Accessibility
 
-- **Synced With PulseWall:** Pair with [**PulseWall**](https://github.com/OpticalChalk100/pulse-wall) (`PulseSuite-v1.0.0-win64.zip`) so PulseIsland and PulseDock share identical wallpaper colors at rest and pulse in unison with album cover colors when music plays.
+- **Synced With FluidicWall:** Pair with [**FluidicWall**](https://github.com/OpticalChalk100/fluidic-wall) (`FluidicSuite-v1.0.0-win64.zip`) so FluidicIsland and FluidicDock share identical wallpaper colors at rest and pulse in unison with album cover colors when music plays.
 - **Accurate Fullscreen Hiding:** Automatically hides or switches to a slim telemetry strip during fullscreen games, VLC playback, and browser YouTube/F11 fullscreen (Brave, Chrome, Edge).
 - **Native Windows UI Automation:** Exposes live controls, tab strip items, and `InvokePattern` actions through `WM_GETOBJECT` for screen readers and desktop automation tools.
 - **Security Hardened:** Token-protected QR LAN transfer server with strict path sanitization, bounded socket/HTTP timeouts, and no plaintext credential files.
@@ -53,16 +53,16 @@ Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET 
 
 ## Installation
 
-> **Windows SmartScreen Note:** Because open-source builds are not yet signed with a paid commercial certificate, Microsoft Defender SmartScreen may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, or verify your file hash against [`SHA256SUMS.txt`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/SHA256SUMS.txt).
+> **Windows SmartScreen Note:** Because open-source builds are not yet signed with a paid commercial certificate, Microsoft Defender SmartScreen may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, or verify your file hash against [`SHA256SUMS.txt`](https://github.com/OpticalChalk100/fluidic-island/releases/latest/download/SHA256SUMS.txt).
 
 ### Option 1: Installer (Recommended)
-1. Download [`PulseIsland-Setup-1.0.0.exe`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-Setup-1.0.0.exe).
-2. Run it (installs per-user into `%LOCALAPPDATA%\PulseIslandApp`, no Administrator rights required).
+1. Download [`FluidicIsland-Setup-1.0.0.exe`](https://github.com/OpticalChalk100/fluidic-island/releases/latest/download/FluidicIsland-Setup-1.0.0.exe).
+2. Run it (installs per-user into `%LOCALAPPDATA%\FluidicIslandApp`, no Administrator rights required).
 3. Press **`Ctrl+Alt+Space`** or click the top notch pill to open.
 
 ### Option 2: Portable ZIP
-1. Download [`PulseIsland-v1.0.0-win64-portable.zip`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseIsland-v1.0.0-win64-portable.zip) (or [`PulseSuite-v1.0.0-win64.zip`](https://github.com/OpticalChalk100/pulse-island/releases/latest/download/PulseSuite-v1.0.0-win64.zip)).
-2. Extract anywhere and double-click `PulseIsland.exe`.
+1. Download [`FluidicIsland-v1.0.0-win64-portable.zip`](https://github.com/OpticalChalk100/fluidic-island/releases/latest/download/FluidicIsland-v1.0.0-win64-portable.zip) (or [`FluidicSuite-v1.0.0-win64.zip`](https://github.com/OpticalChalk100/fluidic-island/releases/latest/download/FluidicSuite-v1.0.0-win64.zip)).
+2. Extract anywhere and double-click `FluidicIsland.exe`.
 
 ---
 
@@ -87,7 +87,7 @@ winget install MartinStorsjo.LLVM-MinGW.UCRT
 .\build.ps1
 ```
 
-Outputs `build\PulseIsland.exe`.
+Outputs `build\FluidicIsland.exe`.
 
 ## License
 

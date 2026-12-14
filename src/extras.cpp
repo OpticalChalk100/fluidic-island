@@ -346,7 +346,7 @@ void LyricsClient::RequestTrack(const std::wstring& title, const std::wstring& a
         std::unique_ptr<ReqArg> a(static_cast<ReqArg*>(p));
         std::vector<LyricLine> parsed;
 
-        HINTERNET hSess = WinHttpOpen(L"PulseIsland/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        HINTERNET hSess = WinHttpOpen(L"FluidicIsland/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (hSess) {
             WinHttpSetTimeouts(hSess, 3000, 3000, 3000, 4000);
@@ -778,14 +778,14 @@ void PhoneShareServer::HandleClient(uintptr_t clientSock) {
 
     std::string reqTok = extractParam("t");
     if (!constTimeEq(reqTok, token_)) {
-        sendResp("403 Forbidden", "text/plain", "Unauthorized: scan the QR code from PulseIsland.");
+        sendResp("403 Forbidden", "text/plain", "Unauthorized: scan the QR code from FluidicIsland.");
         closesocket(cs);
         return;
     }
 
     if (method == "GET" && pathOnly == "/") {
         std::string html = R"HTML(<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PulseIsland Drop</title><style>
+<title>FluidicIsland Drop</title><style>
 body{font-family:system-ui,sans-serif;background:#0c111d;color:#eef4ff;margin:0;padding:18px;max-width:480px;margin:auto}
 .card{background:#161f33;border:1px solid #2b3956;border-radius:16px;padding:16px;margin-bottom:14px}
 h2{margin:0 0 10px;font-size:18px;color:#5ac8fa}
@@ -794,7 +794,7 @@ textarea{width:100%;box-sizing:border-box;background:#0b101b;color:#fff;border:1
 a{color:#7cd4ff;display:block;padding:8px 0;text-decoration:none;border-bottom:1px solid #24304a}
 #st{font-size:13px;color:#74f0b0;margin-top:8px}
 </style></head><body>
-<div class="card"><h2>PulseIsland Wi-Fi Drop</h2>
+<div class="card"><h2>FluidicIsland Wi-Fi Drop</h2>
 <input id="f" type="file" multiple><button onclick="sendFiles()">Send Files to PC</button>
 <div id="st"></div></div>
 <div class="card"><h2>Send Text / Link to Clipboard</h2>
@@ -1021,7 +1021,7 @@ namespace {
 
 std::string HttpsGetStr(const wchar_t* host, const std::wstring& path) {
     std::string body;
-    HINTERNET hSess = WinHttpOpen(L"PulseIsland/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+    HINTERNET hSess = WinHttpOpen(L"FluidicIsland/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSess) return body;
     WinHttpSetTimeouts(hSess, 3500, 3500, 3500, 4500);
@@ -1291,7 +1291,7 @@ static bool SampleDualPaletteFromFile(const std::wstring& path, D2D1_COLOR_F& ou
     return true;
 }
 
-bool SamplePulseWallPalette(int kind, int shaderIdx, const std::wstring& mediaPath,
+bool SampleFluidicWallPalette(int kind, int shaderIdx, const std::wstring& mediaPath,
                             D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outSecondary) {
     static const D2D1_COLOR_F kPalA[8] = {
         {0.18f, 0.88f, 0.78f, 1.0f}, {0.62f, 0.36f, 0.98f, 1.0f},
@@ -1324,7 +1324,7 @@ bool SamplePulseWallPalette(int kind, int shaderIdx, const std::wstring& mediaPa
             if (slash2 != std::wstring::npos) {
                 std::wstring folder = dir.substr(slash2 + 1);
                 wchar_t env[MAX_PATH]{};
-                if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\PulseWall\\ThumbCache", env, MAX_PATH) > 0) {
+                if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\FluidicWall\\ThumbCache", env, MAX_PATH) > 0) {
                     cands.push_back(std::wstring(env) + L"\\" + folder + L".jpg");
                 }
             }
@@ -1344,8 +1344,8 @@ bool SampleScreenPalette(HWND hwnd, D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outS
     GetClassNameW(hwnd, cls, 128);
     if (_wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0 ||
         _wcsicmp(cls, L"Shell_TrayWnd") == 0 || _wcsicmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
-        _wcsicmp(cls, L"SHELLDLL_DefView") == 0 || _wcsicmp(cls, L"PulseIslandStageWnd") == 0 ||
-        wcsncmp(cls, L"PulseWall", 9) == 0) {
+        _wcsicmp(cls, L"SHELLDLL_DefView") == 0 || _wcsicmp(cls, L"FluidicIslandStageWnd") == 0 ||
+        wcsncmp(cls, L"FluidicWall", 11) == 0) {
         return false;
     }
 

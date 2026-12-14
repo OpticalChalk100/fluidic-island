@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace pulse_uia {
+namespace fluidic_uia {
 
 struct ElementDesc {
     int runtimeId = 0;
@@ -460,4 +460,4 @@ private:
     std::vector<ElementDesc> items_;
 };
 
-} // namespace pulse_uia
+} // namespace fluidic_uia

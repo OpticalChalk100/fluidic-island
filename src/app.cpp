@@ -85,7 +85,7 @@ void SetDesktopIconsVisible(bool show) {
 
 } // namespace
 
-PulseIslandApp::PulseIslandApp() {
+FluidicIslandApp::FluidicIslandApp() {
     expandSpring_.Snap(0.0f);
     hideSpring_.Snap(0.0f);
     userWantsVisible_ = false;
@@ -103,7 +103,7 @@ PulseIslandApp::PulseIslandApp() {
     lastFrame_ = std::chrono::steady_clock::now();
 }
 
-PulseIslandApp::~PulseIslandApp() {
+FluidicIslandApp::~FluidicIslandApp() {
     if (timerPeriodActive_) {
         timeEndPeriod(1);
         timerPeriodActive_ = false;
@@ -130,7 +130,7 @@ PulseIslandApp::~PulseIslandApp() {
     media_.Stop();
 }
 
-bool PulseIslandApp::Init(HINSTANCE hInst) {
+bool FluidicIslandApp::Init(HINSTANCE hInst) {
     hInst_ = hInst;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -138,11 +138,11 @@ bool PulseIslandApp::Init(HINSTANCE hInst) {
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = WndProcStatic;
     wc.hInstance = hInst_;
-    wc.lpszClassName = L"PulseIslandStageWnd";
+    wc.lpszClassName = L"FluidicIslandStageWnd";
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_PULSEISLAND), IMAGE_ICON,
+    wc.hIcon = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_FLUIDICISLAND), IMAGE_ICON,
                                             GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
-    wc.hIconSm = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_PULSEISLAND), IMAGE_ICON,
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_FLUIDICISLAND), IMAGE_ICON,
                                               GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     if (!wc.hIconSm) wc.hIconSm = wc.hIcon;
@@ -150,12 +150,12 @@ bool PulseIslandApp::Init(HINSTANCE hInst) {
 
     hwnd_ = CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        wc.lpszClassName, L"PulseIsland", WS_POPUP,
+        wc.lpszClassName, L"FluidicIsland", WS_POPUP,
         0, 0, IslandRenderer::STAGE_W, IslandRenderer::STAGE_H,
         nullptr, nullptr, hInst_, this);
     if (!hwnd_) { AppLog("CreateWindowExW failed", GetLastError()); return false; }
 
-    uia_.Init(hwnd_, L"PulseIsland", L"PulseIslandRoot", UIA_PaneControlTypeId, WM_APP + 211);
+    uia_.Init(hwnd_, L"FluidicIsland", L"FluidicIslandRoot", UIA_PaneControlTypeId, WM_APP + 211);
     msgTaskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
     PositionWindowOnMonitor(store_.GetSettings().monitorIndex);
     if (!renderer_.Init(hwnd_, dpiScale_)) { AppLog("renderer_.Init failed"); return false; }
@@ -194,7 +194,7 @@ bool PulseIslandApp::Init(HINSTANCE hInst) {
     // Defer the first weather refresh to the idle timer so network lookups
     // (geolocation + forecast) don't block startup right after boot.
     RefreshWallpaperAccentAsync();
-    RefreshPulseWallTheme();
+    RefreshFluidicWallTheme();
 
     SyncAutostartRegistry(store_.GetSettings().launchAtLogin);
 
@@ -218,7 +218,7 @@ bool PulseIslandApp::Init(HINSTANCE hInst) {
     return true;
 }
 
-void PulseIslandApp::EnsureFastTimer() {
+void FluidicIslandApp::EnsureFastTimer() {
     if (!fastTimerActive_ && hwnd_) {
         if (!timerPeriodActive_) {
             timeBeginPeriod(1);
@@ -229,7 +229,7 @@ void PulseIslandApp::EnsureFastTimer() {
     }
 }
 
-void PulseIslandApp::RefreshWallpaperAccentAsync() {
+void FluidicIslandApp::RefreshWallpaperAccentAsync() {
     HWND target = hwnd_;
     QueueUserWorkItem([](LPVOID p) -> DWORD {
         HWND wnd = static_cast<HWND>(p);
@@ -247,7 +247,7 @@ void PulseIslandApp::RefreshWallpaperAccentAsync() {
     }, target, WT_EXECUTEDEFAULT);
 }
 
-void PulseIslandApp::PositionWindowOnMonitor(int monitorIdx) {
+void FluidicIslandApp::PositionWindowOnMonitor(int monitorIdx) {
     MonEnumData med;
     EnumDisplayMonitors(nullptr, nullptr, EnumMonProc, reinterpret_cast<LPARAM>(&med));
     monitorCount_ = std::max(1, static_cast<int>(med.list.size()));
@@ -294,7 +294,7 @@ void PulseIslandApp::PositionWindowOnMonitor(int monitorIdx) {
     SetWindowPos(hwnd_, HWND_TOPMOST, currentWinX_, currentWinY_, physW, physH, SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
-bool PulseIslandApp::CheckBrowserDodgeActive() {
+bool FluidicIslandApp::CheckBrowserDodgeActive() {
     HWND fg = GetForegroundWindow();
     auto now = std::chrono::steady_clock::now();
     if (fg == lastFgHwnd_ &&
@@ -313,7 +313,7 @@ bool PulseIslandApp::CheckBrowserDodgeActive() {
     static const wchar_t* kSkipOverlays[] = {
         L"screenclippinghost.exe", L"snippingtool.exe", L"shellexperiencehost.exe",
         L"startmenuexperiencehost.exe", L"searchhost.exe", L"searchapp.exe",
-        L"textinputhost.exe", L"lockapp.exe", L"pulseisland.exe"
+        L"textinputhost.exe", L"lockapp.exe", L"fluidicisland.exe"
     };
     static const wchar_t* kBrowsers[] = {
         L"brave.exe", L"chrome.exe", L"msedge.exe", L"firefox.exe",
@@ -333,7 +333,7 @@ bool PulseIslandApp::CheckBrowserDodgeActive() {
         if (!GetWindowRect(w, &wr)) continue;
         if ((wr.right - wr.left) < 160 || (wr.bottom - wr.top) < 100) continue;
 
-        // Only inspect windows covering the top-center strip where PulseIsland docks
+        // Only inspect windows covering the top-center strip where FluidicIsland docks
         if (wr.top > mi.rcWork.top + 14 || wr.bottom < mi.rcWork.top + 80 ||
             wr.right < centerX - 140 || wr.left > centerX + 140) {
             continue;
@@ -384,7 +384,7 @@ bool PulseIslandApp::CheckBrowserDodgeActive() {
     return false;
 }
 
-float PulseIslandApp::ComputeTargetDodgeDip() {
+float FluidicIslandApp::ComputeTargetDodgeDip() {
     auto s = store_.GetSettings();
     if (s.posMode == 2 || s.posMode == 6) return maxDodgeDip_;
     if (s.posMode == 3 || s.posMode == 4) return -maxDodgeDip_;
@@ -392,7 +392,7 @@ float PulseIslandApp::ComputeTargetDodgeDip() {
     return CheckBrowserDodgeActive() ? browserOffsetDip_ : 0.0f;
 }
 
-void PulseIslandApp::SetExpanded(bool expand) {
+void FluidicIslandApp::SetExpanded(bool expand) {
     if (expand) {
         userWantsVisible_ = true; // manual intent always overrides auto-hide when showing
     } else {
@@ -412,7 +412,7 @@ void PulseIslandApp::SetExpanded(bool expand) {
     EnsureFastTimer();
 }
 
-void PulseIslandApp::SwitchTab(IslandTab tab) {
+void FluidicIslandApp::SwitchTab(IslandTab tab) {
     if (activeTab_ == tab) return;
     int oldIdx = static_cast<int>(activeTab_);
     int newIdx = static_cast<int>(tab);
@@ -437,7 +437,7 @@ void PulseIslandApp::SwitchTab(IslandTab tab) {
     EnsureFastTimer();
 }
 
-void PulseIslandApp::EnterEditMode(int mode) {
+void FluidicIslandApp::EnterEditMode(int mode) {
     editMode_ = mode;
     editBuffer_ = (mode == 2) ? store_.GetQuickNote() : L"";
     LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
@@ -447,7 +447,7 @@ void PulseIslandApp::EnterEditMode(int mode) {
     EnsureFastTimer();
 }
 
-void PulseIslandApp::ExitEditMode(bool commit) {
+void FluidicIslandApp::ExitEditMode(bool commit) {
     if (editMode_ == 0) return;
     if (commit) {
         if (editMode_ == 1 && !editBuffer_.empty()) {
@@ -466,24 +466,24 @@ void PulseIslandApp::ExitEditMode(bool commit) {
     SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE);
 }
 
-void PulseIslandApp::ShowToast(const std::wstring& msg) {
+void FluidicIslandApp::ShowToast(const std::wstring& msg) {
     statusToast_ = msg;
     statusToastAlpha_ = 1.0f;
     EnsureFastTimer();
 }
 
-void PulseIslandApp::ShowNotify(const std::wstring& msg) {
+void FluidicIslandApp::ShowNotify(const std::wstring& msg) {
     if (!store_.GetSettings().enableNotifications) return;
     ShowToast(msg);
 }
 
-void PulseIslandApp::SyncAutostartRegistry(bool enable, bool force) {
+void FluidicIslandApp::SyncAutostartRegistry(bool enable, bool force) {
     bool legacyRemoved = false;
     HKEY hkRun = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                       0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hkRun) == ERROR_SUCCESS) {
-        if (RegQueryValueExW(hkRun, L"PulseIsland", nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
-            RegDeleteValueW(hkRun, L"PulseIsland");
+        if (RegQueryValueExW(hkRun, L"FluidicIsland", nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) {
+            RegDeleteValueW(hkRun, L"FluidicIsland");
             legacyRemoved = true;
         }
         RegCloseKey(hkRun);
@@ -507,7 +507,7 @@ void PulseIslandApp::SyncAutostartRegistry(bool enable, bool force) {
     std::wstring existingMarker;
     {
         HKEY hkState = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PulseIsland", 0, KEY_QUERY_VALUE, &hkState) == ERROR_SUCCESS) {
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\FluidicIsland", 0, KEY_QUERY_VALUE, &hkState) == ERROR_SUCCESS) {
             wchar_t buf[MAX_PATH * 2] = {};
             DWORD cb = sizeof(buf);
             if (RegQueryValueExW(hkState, L"TaskAutostartCmd", nullptr, nullptr,
@@ -567,14 +567,14 @@ void PulseIslandApp::SyncAutostartRegistry(bool enable, bool force) {
             std::wstring userId = (nd > 0 && nu > 0) ? (std::wstring(dom, nd) + L"\\" + std::wstring(usr, nu))
                                                      : std::wstring(usr, nu);
             if (!GetTempPathW(MAX_PATH, tmpDir)) wcscpy_s(tmpDir, L".\\");
-            std::wstring xmlPath = std::wstring(tmpDir) + L"PulseIsland_autostart.xml";
+            std::wstring xmlPath = std::wstring(tmpDir) + L"FluidicIsland_autostart.xml";
 
             std::wstring escUser = xmlEscape(userId);
             std::wstring escExe = xmlEscape(j->exe);
             std::wstring xml =
                 L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
                 L"<Task version=\"1.3\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
-                L"  <RegistrationInfo><Description>Launch PulseIsland at Windows sign-in</Description></RegistrationInfo>\r\n"
+                L"  <RegistrationInfo><Description>Launch FluidicIsland at Windows sign-in</Description></RegistrationInfo>\r\n"
                 L"  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" + escUser + L"</UserId></LogonTrigger></Triggers>\r\n"
                 L"  <Principals><Principal id=\"Author\"><UserId>" + escUser + L"</UserId>"
                 L"<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n"
@@ -601,11 +601,11 @@ void PulseIslandApp::SyncAutostartRegistry(bool enable, bool force) {
                 WriteFile(hf, &bom, sizeof(bom), &wr, nullptr);
                 WriteFile(hf, xml.data(), static_cast<DWORD>(xml.size() * sizeof(wchar_t)), &wr, nullptr);
                 CloseHandle(hf);
-                DWORD rc = runHidden(L"schtasks.exe /Create /TN \"PulseIsland\" /XML \"" + xmlPath + L"\" /F");
+                DWORD rc = runHidden(L"schtasks.exe /Create /TN \"FluidicIsland\" /XML \"" + xmlPath + L"\" /F");
                 DeleteFileW(xmlPath.c_str());
                 if (rc == 0) {
                     HKEY hkState = nullptr;
-                    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PulseIsland", 0, nullptr, 0,
+                    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\FluidicIsland", 0, nullptr, 0,
                                         KEY_SET_VALUE, nullptr, &hkState, nullptr) == ERROR_SUCCESS) {
                         RegSetValueExW(hkState, L"TaskAutostartCmd", 0, REG_SZ,
                                        reinterpret_cast<const BYTE*>(j->exe.c_str()),
@@ -615,9 +615,9 @@ void PulseIslandApp::SyncAutostartRegistry(bool enable, bool force) {
                 }
             }
         } else {
-            runHidden(L"schtasks.exe /Delete /TN \"PulseIsland\" /F");
+            runHidden(L"schtasks.exe /Delete /TN \"FluidicIsland\" /F");
             HKEY hkState = nullptr;
-            if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PulseIsland", 0, KEY_SET_VALUE, &hkState) == ERROR_SUCCESS) {
+            if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\FluidicIsland", 0, KEY_SET_VALUE, &hkState) == ERROR_SUCCESS) {
                 RegDeleteValueW(hkState, L"TaskAutostartCmd");
                 RegCloseKey(hkState);
             }
@@ -626,7 +626,7 @@ void PulseIslandApp::SyncAutostartRegistry(bool enable, bool force) {
     }, job, WT_EXECUTEDEFAULT);
 }
 
-void PulseIslandApp::InitTrayIcon() {
+void FluidicIslandApp::InitTrayIcon() {
     int smW = GetSystemMetrics(SM_CXSMICON);
     int smH = GetSystemMetrics(SM_CYSMICON);
     if (hwnd_) {
@@ -634,25 +634,25 @@ void PulseIslandApp::InitTrayIcon() {
         smW = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
         smH = GetSystemMetricsForDpi(SM_CYSMICON, dpi);
     }
-    trayIcon_ = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_PULSEISLAND), IMAGE_ICON, smW, smH, LR_DEFAULTCOLOR));
+    trayIcon_ = static_cast<HICON>(LoadImageW(hInst_, MAKEINTRESOURCEW(IDI_FLUIDICISLAND), IMAGE_ICON, smW, smH, LR_DEFAULTCOLOR));
     nid_.cbSize = sizeof(nid_);
     nid_.hWnd = hwnd_;
     nid_.uID = 1;
     nid_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid_.uCallbackMessage = WM_TRAYICON;
     nid_.hIcon = trayIcon_ ? trayIcon_ : LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(nid_.szTip, L"PulseIsland (Click notch to open, Scroll for volume)");
+    wcscpy_s(nid_.szTip, L"FluidicIsland (Click notch to open, Scroll for volume)");
     trayAdded_ = (Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE);
 }
 
-void PulseIslandApp::RemoveTrayIcon() {
+void FluidicIslandApp::RemoveTrayIcon() {
     if (trayAdded_) {
         Shell_NotifyIconW(NIM_DELETE, &nid_);
         trayAdded_ = false;
     }
 }
 
-void PulseIslandApp::ShowTrayMenu() {
+void FluidicIslandApp::ShowTrayMenu() {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, CMD_TRAY_OPEN, expanded_ ? L"Collapse Island" : L"Open Island (Ctrl+Alt+Space)");
     auto s = store_.GetSettings();
@@ -666,7 +666,7 @@ void PulseIslandApp::ShowTrayMenu() {
     AppendMenuW(menu, MF_STRING, CMD_TRAY_MIC, L"Toggle Mic Mute (Ctrl+Alt+M)");
     AppendMenuW(menu, MF_STRING | (s.launchAtLogin ? MF_CHECKED : 0), CMD_TRAY_AUTOSTART, L"Launch at Windows Sign-in");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_TRAY_QUIT, L"Exit PulseIsland");
+    AppendMenuW(menu, MF_STRING, CMD_TRAY_QUIT, L"Exit FluidicIsland");
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -676,20 +676,20 @@ void PulseIslandApp::ShowTrayMenu() {
 }
 
 // Context menu integration for "Add to Shelf"
-void PulseIslandApp::RegisterContextMenu() {
+void FluidicIslandApp::RegisterContextMenu() {
     wchar_t exePath[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
     HKEY hk = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\PulseIslandAddToShelf",
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\FluidicIslandAddToShelf",
                         0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
-        const wchar_t kVerb[] = L"Add to PulseIsland Shelf";
+        const wchar_t kVerb[] = L"Add to FluidicIsland Shelf";
         RegSetValueExW(hk, L"MUIVerb", 0, REG_SZ, reinterpret_cast<const BYTE*>(kVerb), sizeof(kVerb));
         std::wstring icon = std::wstring(exePath) + L",0";
         RegSetValueExW(hk, L"Icon", 0, REG_SZ, reinterpret_cast<const BYTE*>(icon.c_str()),
                        static_cast<DWORD>((icon.size() + 1) * sizeof(wchar_t)));
         RegCloseKey(hk);
     }
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\PulseIslandAddToShelf\\command",
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\FluidicIslandAddToShelf\\command",
                         0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
         std::wstring cmd = std::wstring(L"\"") + exePath + L"\" --add-to-shelf \"%1\"";
         RegSetValueExW(hk, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()),
@@ -698,16 +698,16 @@ void PulseIslandApp::RegisterContextMenu() {
     }
 }
 
-void PulseIslandApp::UnregisterContextMenu() {
-    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\PulseIslandAddToShelf");
+void FluidicIslandApp::UnregisterContextMenu() {
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\FluidicIslandAddToShelf");
 }
 
-void PulseIslandApp::AddShelfFile(const std::wstring& file) {
+void FluidicIslandApp::AddShelfFile(const std::wstring& file) {
     store_.AddShelfFiles({file});
     ShowToast(L"Added to Shelf: " + std::filesystem::path(file).filename().wstring());
 }
 
-int PulseIslandApp::Run() {
+int FluidicIslandApp::Run() {
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);
@@ -716,17 +716,17 @@ int PulseIslandApp::Run() {
     return static_cast<int>(msg.wParam);
 }
 
-void PulseIslandApp::RefreshPulseWallTheme() {
+void FluidicIslandApp::RefreshFluidicWallTheme() {
     auto now = std::chrono::steady_clock::now();
-    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPwCheck_).count() < 120 && hasPulseWallTheme_) {
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPwCheck_).count() < 120 && hasFluidicWallTheme_) {
         return;
     }
     lastPwCheck_ = now;
 
-    // 1. Prefer live_theme.dat while PulseWall is running so taskbar and island always match 1:1
-    HWND pwWnd = FindWindowW(L"PulseWallDockWnd", nullptr);
+    // 1. Prefer live_theme.dat while FluidicWall is running so taskbar and island always match 1:1
+    HWND pwWnd = FindWindowW(L"FluidicWallDockWnd", nullptr);
     if (pwWnd) {
-        std::wstring livePath = ExpandEnvW(L"%LOCALAPPDATA%\\PulseWall\\live_theme.dat");
+        std::wstring livePath = ExpandEnvW(L"%LOCALAPPDATA%\\FluidicWall\\live_theme.dat");
         WIN32_FILE_ATTRIBUTE_DATA lfad{};
         if (GetFileAttributesExW(livePath.c_str(), GetFileExInfoStandard, &lfad)) {
             if (liveThemeSynced_ &&
@@ -749,7 +749,7 @@ void PulseIslandApp::RefreshPulseWallTheme() {
                     else if (lline.rfind("sec=", 0) == 0) { sHex = static_cast<uint32_t>(strtoul(lline.c_str() + 4, nullptr, 16)); hasS = true; }
                 }
                 if (lStyle >= 0 && hasP && hasS) {
-                    hasPulseWallTheme_ = true;
+                    hasFluidicWallTheme_ = true;
                     pulseWallStyle_ = lStyle;
                     pulseWallPrim_ = D2D1::ColorF(((pHex >> 16) & 0xFF) / 255.0f, ((pHex >> 8) & 0xFF) / 255.0f, (pHex & 0xFF) / 255.0f, 1.0f);
                     pulseWallSec_ = D2D1::ColorF(((sHex >> 16) & 0xFF) / 255.0f, ((sHex >> 8) & 0xFF) / 255.0f, (sHex & 0xFF) / 255.0f, 1.0f);
@@ -763,14 +763,14 @@ void PulseIslandApp::RefreshPulseWallTheme() {
     liveThemeSynced_ = false;
     liveThemePlaying_ = false;
 
-    std::wstring cfgPath = ExpandEnvW(L"%LOCALAPPDATA%\\PulseWall\\config.dat");
+    std::wstring cfgPath = ExpandEnvW(L"%LOCALAPPDATA%\\FluidicWall\\config.dat");
     WIN32_FILE_ATTRIBUTE_DATA fad{};
     if (!GetFileAttributesExW(cfgPath.c_str(), GetFileExInfoStandard, &fad)) {
-        hasPulseWallTheme_ = false;
+        hasFluidicWallTheme_ = false;
         pulseWallStyle_ = -1;
         return;
     }
-    if (hasPulseWallTheme_ &&
+    if (hasFluidicWallTheme_ &&
         fad.ftLastWriteTime.dwLowDateTime == lastPwMtime_.dwLowDateTime &&
         fad.ftLastWriteTime.dwHighDateTime == lastPwMtime_.dwHighDateTime) {
         return;
@@ -789,10 +789,10 @@ void PulseIslandApp::RefreshPulseWallTheme() {
         else if (line.rfind("media=", 0) == 0) media = Utf8ToWide(line.substr(6));
     }
     if (style >= 0) {
-        hasPulseWallTheme_ = true;
+        hasFluidicWallTheme_ = true;
         pulseWallStyle_ = style;
         D2D1_COLOR_F p1 = pulseWallPrim_, p2 = pulseWallSec_;
-        if (SamplePulseWallPalette(kind, shader, media, p1, p2)) {
+        if (SampleFluidicWallPalette(kind, shader, media, p1, p2)) {
             pulseWallPrim_ = p1;
             pulseWallSec_ = p2;
         }
@@ -853,8 +853,8 @@ static void DescribeHitZone(const HitZone& hz, bool expanded, std::wstring& outN
     }
 }
 
-void PulseIslandApp::Tick() {
-    RefreshPulseWallTheme();
+void FluidicIslandApp::Tick() {
+    RefreshFluidicWallTheme();
     auto now = std::chrono::steady_clock::now();
     float dt = std::chrono::duration<float>(now - lastFrame_).count();
     lastFrame_ = now;
@@ -1131,7 +1131,7 @@ void PulseIslandApp::Tick() {
     model.weather = weatherSnap;
     model.hasWallpaperAccent = hasWallpaperAccent_;
     model.wallpaperAccent = wallpaperAccent_;
-    model.hasPulseWallTheme = hasPulseWallTheme_;
+    model.hasFluidicWallTheme = hasFluidicWallTheme_;
     model.pulseWallStyle = pulseWallStyle_;
     model.pulseWallPrim = pulseWallPrim_;
     model.pulseWallSec = pulseWallSec_;
@@ -1148,13 +1148,13 @@ void PulseIslandApp::Tick() {
     model.statusToast = statusToast_;
     model.statusToastAlpha = statusToastAlpha_;
 
-    // --- Three-layer theme blending (synced with PulseWall taskbar) ---
+    // --- Three-layer theme blending (synced with FluidicWall taskbar) ---
     static float songBlend_ = 0.0f;
     static float audioBlend_ = 0.0f;
     static float screenBlend_ = 0.0f;
 
-    // When PulseWall is active, it takes absolute priority — no song/screen overrides.
-    bool pwActive = (model.hasPulseWallTheme && model.pulseWallStyle >= 0 && model.pulseWallStyle <= 12);
+    // When FluidicWall is active, it takes absolute priority — no song/screen overrides.
+    bool pwActive = (model.hasFluidicWallTheme && model.pulseWallStyle >= 0 && model.pulseWallStyle <= 12);
 
     // 1. Wallpaper adaptive colors (base layer)
     D2D1_COLOR_F baseA, baseB;
@@ -1169,7 +1169,7 @@ void PulseIslandApp::Tick() {
         baseB = D2D1::ColorF(0.42f, 0.56f, 0.98f, 1.0f);
     }
 
-    // 2. Song cover colors — when PulseWall live theme is synced, liveA/liveB already reflect song cover vs wallpaper cleanly
+    // 2. Song cover colors — when FluidicWall live theme is synced, liveA/liveB already reflect song cover vs wallpaper cleanly
     float wantSong = (!model.liveThemeSynced && model.media.songColorsAvailable && model.media.isPlaying) ? 1.0f : 0.0f;
     D2D1_COLOR_F songA = baseA;
     D2D1_COLOR_F songB = baseB;
@@ -1232,12 +1232,12 @@ void PulseIslandApp::Tick() {
             static_cast<double>((b.bottom - b.top) * dpiScale_)
         };
         const auto& hits = renderer_.GetHits();
-        std::vector<pulse_uia::ElementDesc> uiaItems;
+        std::vector<fluidic_uia::ElementDesc> uiaItems;
         uiaItems.reserve(hits.size());
         int nextId = 1;
         for (const auto& hz : hits) {
             if (hz.action == HitAction::None || hz.rect.right <= hz.rect.left || hz.rect.bottom <= hz.rect.top) continue;
-            pulse_uia::ElementDesc d;
+            fluidic_uia::ElementDesc d;
             d.runtimeId = nextId++;
             DescribeHitZone(hz, expanded_, d.name, d.automationId);
             d.controlType = UIA_ButtonControlTypeId;
@@ -1274,7 +1274,7 @@ void PulseIslandApp::Tick() {
     }
 }
 
-void PulseIslandApp::ApplyScrub(HitAction act, const D2D1_RECT_F& r, float xDip) {
+void FluidicIslandApp::ApplyScrub(HitAction act, const D2D1_RECT_F& r, float xDip) {
     float w = r.right - r.left;
     if (w <= 1.0f) return;
     float pct = std::clamp((xDip - r.left) / w, 0.0f, 1.0f);
@@ -1288,7 +1288,7 @@ void PulseIslandApp::ApplyScrub(HitAction act, const D2D1_RECT_F& r, float xDip)
     }
 }
 
-void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
+void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
     switch (hz.action) {
         case HitAction::SelectTab:
             SwitchTab(static_cast<IslandTab>(std::clamp(hz.payload, 0, static_cast<int>(IslandTab::Count) - 1)));
@@ -1777,20 +1777,20 @@ void PulseIslandApp::HandleHit(const HitZone& hz, float xDip) {
     }
 }
 
-LRESULT CALLBACK PulseIslandApp::WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    PulseIslandApp* app = nullptr;
+LRESULT CALLBACK FluidicIslandApp::WndProcStatic(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    FluidicIslandApp* app = nullptr;
     if (msg == WM_NCCREATE) {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
-        app = static_cast<PulseIslandApp*>(cs->lpCreateParams);
+        app = static_cast<FluidicIslandApp*>(cs->lpCreateParams);
         app->hwnd_ = hwnd;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
     } else {
-        app = reinterpret_cast<PulseIslandApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        app = reinterpret_cast<FluidicIslandApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
     return app ? app->WndProc(hwnd, msg, wp, lp) : DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msgTaskbarCreated_ != 0 && msg == msgTaskbarCreated_) {
         trayAdded_ = false;
         InitTrayIcon();
@@ -1803,7 +1803,7 @@ LRESULT PulseIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_APP + 211: {
-            pulse_uia::ElementDesc d;
+            fluidic_uia::ElementDesc d;
             if (uia_.FindByRuntimeId(static_cast<int>(wp), d)) {
                 HitZone hz{};
                 hz.action = static_cast<HitAction>(d.tagA);

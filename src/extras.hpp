@@ -110,7 +110,7 @@ private:
 };
 
 bool SampleWallpaperAccent(D2D1_COLOR_F& outColor);
-bool SamplePulseWallPalette(int kind, int shaderIdx, const std::wstring& mediaPath,
+bool SampleFluidicWallPalette(int kind, int shaderIdx, const std::wstring& mediaPath,
                             D2D1_COLOR_F& outPrimary, D2D1_COLOR_F& outSecondary);
 
 // Three-layer theme blending helpers
