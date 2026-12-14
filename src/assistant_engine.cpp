@@ -5,8 +5,10 @@
 #include <audioclient.h>
 #include <sapi.h>
 #include <shlobj.h>
+#include <knownfolders.h>
 #include <shellapi.h>
 #include <psapi.h>
+#include <tlhelp32.h>
 #include <unordered_map>
 #include <filesystem>
 #include <fstream>
@@ -247,27 +249,15 @@ bool HttpPostMultipartAudioOpenAI(const std::wstring& apiKey, const std::vector<
     return ok;
 }
 
-void SendKeyChord(WORD modVk, WORD vk) {
-    INPUT ins[4]{};
+void SendKeyChord(WORD modVk, WORD vk, WORD modVk2 = 0) {
+    INPUT ins[6]{};
     int n = 0;
-    if (modVk) {
-        ins[n].type = INPUT_KEYBOARD;
-        ins[n].ki.wVk = modVk;
-        n++;
-    }
-    ins[n].type = INPUT_KEYBOARD;
-    ins[n].ki.wVk = vk;
-    n++;
-    ins[n].type = INPUT_KEYBOARD;
-    ins[n].ki.wVk = vk;
-    ins[n].ki.dwFlags = KEYEVENTF_KEYUP;
-    n++;
-    if (modVk) {
-        ins[n].type = INPUT_KEYBOARD;
-        ins[n].ki.wVk = modVk;
-        ins[n].ki.dwFlags = KEYEVENTF_KEYUP;
-        n++;
-    }
+    if (modVk)  { ins[n].type = INPUT_KEYBOARD; ins[n].ki.wVk = modVk;  n++; }
+    if (modVk2) { ins[n].type = INPUT_KEYBOARD; ins[n].ki.wVk = modVk2; n++; }
+    ins[n].type = INPUT_KEYBOARD; ins[n].ki.wVk = vk; n++;
+    ins[n].type = INPUT_KEYBOARD; ins[n].ki.wVk = vk; ins[n].ki.dwFlags = KEYEVENTF_KEYUP; n++;
+    if (modVk2) { ins[n].type = INPUT_KEYBOARD; ins[n].ki.wVk = modVk2; ins[n].ki.dwFlags = KEYEVENTF_KEYUP; n++; }
+    if (modVk)  { ins[n].type = INPUT_KEYBOARD; ins[n].ki.wVk = modVk;  ins[n].ki.dwFlags = KEYEVENTF_KEYUP; n++; }
     SendInput(static_cast<UINT>(n), ins, sizeof(INPUT));
 }
 
@@ -333,6 +323,24 @@ bool WindowMatchesHint(HWND h, const std::wstring& hint) {
         }
     }
     return false;
+}
+
+HWND FindTopmostExternalWindow(const std::wstring& hint = L"") {
+    struct Ctx { std::wstring hint; HWND found = nullptr; } ctx{hint, nullptr};
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+        if (!IsWindowVisible(h) || IsIconic(h) || IsFluidicOwnWindow(h)) return TRUE;
+        RECT r{};
+        if (!GetWindowRect(h, &r) || (r.right - r.left) < 120 || (r.bottom - r.top) < 80) return TRUE;
+        LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return TRUE;
+        auto* c = reinterpret_cast<Ctx*>(lp);
+        if (c->hint.empty() || WindowMatchesHint(h, c->hint)) {
+            c->found = h;
+            return FALSE;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.found;
 }
 
 void ForceBringToFront(HWND h) {
@@ -458,7 +466,9 @@ void LaunchTargetToFront(const std::wstring& cmd, const std::wstring& focusHint,
             return TRUE;
         }, reinterpret_cast<LPARAM>(&fc));
         already = fc.out;
-        if (already && args.empty() && cmd.find(L"://") == std::wstring::npos) {
+        size_t colonPos = cmd.find(L':');
+        // Never skip ShellExecute when cmd is a URI scheme (e.g. ms-settings:appsfeatures or https://...)
+        if (already && args.empty() && (colonPos == std::wstring::npos || colonPos <= 1)) {
             ForceBringToFront(already);
             return;
         }
@@ -469,7 +479,10 @@ void LaunchTargetToFront(const std::wstring& cmd, const std::wstring& focusHint,
         std::wstring exePath = ResolveExeCached(cmd);
         if (!exePath.empty()) {
             std::wstring cmdLine = L"\"" + exePath + L"\"";
-            if (!args.empty()) cmdLine += L" \"" + args + L"\"";
+            if (!args.empty()) {
+                bool needsQuote = (args.find(L' ') != std::wstring::npos && args.front() != L'"');
+                cmdLine += needsQuote ? (L" \"" + args + L"\"") : (L" " + args);
+            }
             STARTUPINFOW si{};
             si.cb = sizeof(si);
             si.dwFlags = STARTF_USESHOWWINDOW;
@@ -493,12 +506,294 @@ void LaunchTargetToFront(const std::wstring& cmd, const std::wstring& focusHint,
 void OpenKnownFolder(REFKNOWNFOLDERID fid) {
     PWSTR p = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(fid, 0, nullptr, &p)) && p) {
-        AllowSetForegroundWindow(ASFW_ANY);
-        HWND beforeFg = GetForegroundWindow();
-        ShellExecuteW(nullptr, L"open", p, nullptr, nullptr, SW_SHOWNORMAL);
-        SettleAndFocusAsync(L"explorer", beforeFg);
+        LaunchTargetToFront(p, L"explorer");
         CoTaskMemFree(p);
     }
+}
+
+std::wstring SquashAlnumW(const std::wstring& s) {
+    std::wstring o;
+    o.reserve(s.size());
+    for (wchar_t c : s) {
+        wchar_t lc = static_cast<wchar_t>(towlower(c));
+        if ((lc >= L'a' && lc <= L'z') || (lc >= L'0' && lc <= L'9')) o.push_back(lc);
+    }
+    return o;
+}
+
+size_t LevDistW(const std::wstring& a, const std::wstring& b) {
+    size_t m = a.size(), n = b.size();
+    std::vector<size_t> prev(n + 1), cur(n + 1);
+    for (size_t j = 0; j <= n; ++j) prev[j] = j;
+    for (size_t i = 1; i <= m; ++i) {
+        cur[0] = i;
+        for (size_t j = 1; j <= n; ++j) {
+            size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
+        }
+        prev.swap(cur);
+    }
+    return prev[n];
+}
+
+struct DiscoveredApp {
+    std::wstring label;
+    std::wstring norm;
+    std::wstring cmd;
+    std::wstring args;
+    std::wstring focusHint;
+};
+
+void ScanStartMenuDir(const fs::path& dir, int depth, std::vector<DiscoveredApp>& out) {
+    if (depth > 4) return;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+        if (entry.is_directory(ec)) {
+            ScanStartMenuDir(entry.path(), depth + 1, out);
+            continue;
+        }
+        std::wstring ext = ToLowerW(entry.path().extension().wstring());
+        if (ext != L".lnk" && ext != L".url") continue;
+        std::wstring stem = entry.path().stem().wstring();
+        std::wstring low = ToLowerW(stem);
+        if (low.find(L"uninstall") != std::wstring::npos || low.find(L"readme") != std::wstring::npos ||
+            low.find(L"help") != std::wstring::npos || low.find(L"release notes") != std::wstring::npos) continue;
+        std::wstring nrm = SquashAlnumW(stem);
+        if (nrm.size() < 2) continue;
+        out.push_back({stem, nrm, entry.path().wstring(), L"", stem});
+    }
+}
+
+const std::vector<DiscoveredApp>& GetInstalledAppsCatalog(bool forceRefresh = false) {
+    static std::mutex catMu;
+    static std::vector<DiscoveredApp> catalog;
+    static ULONGLONG lastBuildMs = 0;
+
+    std::lock_guard<std::mutex> lk(catMu);
+    ULONGLONG now = GetTickCount64();
+    if (!forceRefresh && !catalog.empty() && (now - lastBuildMs) < 120000ULL) return catalog;
+
+    catalog.clear();
+    struct BuiltinEntry { const wchar_t* label; const wchar_t* norm; const wchar_t* cmd; const wchar_t* hint; };
+    static const BuiltinEntry kBuiltins[] = {
+        {L"Spotify", L"spotify", L"spotify:", L"spotify"},
+        {L"Brave", L"brave", L"brave.exe", L"brave"},
+        {L"Chrome", L"chrome", L"chrome.exe", L"chrome"},
+        {L"Edge", L"edge", L"msedge.exe", L"msedge"},
+        {L"Firefox", L"firefox", L"firefox.exe", L"firefox"},
+        {L"Discord", L"discord", L"discord:", L"discord"},
+        {L"WhatsApp", L"whatsapp", L"whatsapp:", L"whatsapp"},
+        {L"VS Code", L"vscode", L"code", L"code"},
+        {L"Visual Studio Code", L"visualstudiocode", L"code", L"code"},
+        {L"Antigravity", L"antigravity", L"antigravity.exe", L"antigravity"},
+        {L"File Explorer", L"fileexplorer", L"explorer.exe", L"explorer"},
+        {L"File Explorer", L"files", L"explorer.exe", L"explorer"},
+        {L"Task Manager", L"taskmanager", L"taskmgr.exe", L"taskmgr"},
+        {L"Terminal", L"terminal", L"wt.exe", L"windowsterminal"},
+        {L"Windows Terminal", L"windowsterminal", L"wt.exe", L"windowsterminal"},
+        {L"Command Prompt", L"cmd", L"cmd.exe", L"cmd"},
+        {L"PowerShell", L"powershell", L"powershell.exe", L"powershell"},
+        {L"Notepad", L"notepad", L"notepad.exe", L"notepad"},
+        {L"Calculator", L"calculator", L"calc.exe", L"calculator"},
+        {L"Paint", L"paint", L"mspaint.exe", L"mspaint"},
+        {L"Control Panel", L"controlpanel", L"control.exe", L"control"},
+        {L"Device Manager", L"devicemanager", L"devmgmt.msc", L"mmc"},
+        {L"Disk Management", L"diskmanagement", L"diskmgmt.msc", L"mmc"},
+        {L"Services", L"services", L"services.msc", L"mmc"},
+        {L"Resource Monitor", L"resourcemonitor", L"resmon.exe", L"perfmon"},
+        {L"System Information", L"systeminformation", L"msinfo32.exe", L"msinfo32"},
+        {L"Registry Editor", L"registryeditor", L"regedit.exe", L"regedit"},
+        {L"Snipping Tool", L"snippingtool", L"ms-screenclip:", L"snippingtool"},
+        {L"Word", L"word", L"winword.exe", L"winword"},
+        {L"Excel", L"excel", L"excel.exe", L"excel"},
+        {L"PowerPoint", L"powerpoint", L"powerpnt.exe", L"powerpnt"},
+        {L"VLC", L"vlc", L"vlc.exe", L"vlc"},
+        {L"Settings", L"settings", L"ms-settings:", L"settings"},
+        {L"Microsoft Store", L"microsoftstore", L"ms-windows-store:", L"winstore"},
+        {L"Camera", L"camera", L"microsoft.windows.camera:", L"camera"},
+        {L"Clock", L"clock", L"ms-clock:", L"clock"},
+        {L"Photos", L"photos", L"ms-photos:", L"photos"},
+        {L"Recycle Bin", L"recyclebin", L"shell:RecycleBinFolder", L"explorer"},
+        {L"This PC", L"thispc", L"shell:MyComputerFolder", L"explorer"},
+    };
+    for (const auto& b : kBuiltins) {
+        catalog.push_back({b.label, b.norm, b.cmd, L"", b.hint});
+    }
+
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        HKEY hAp = nullptr;
+        if (RegOpenKeyExW(hive, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths", 0, KEY_READ, &hAp) == ERROR_SUCCESS && hAp) {
+            wchar_t sub[256]{};
+            for (DWORD idx = 0; ; ++idx) {
+                DWORD subLen = 255;
+                if (RegEnumKeyExW(hAp, idx, sub, &subLen, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+                std::wstring stem = fs::path(sub).stem().wstring();
+                std::wstring nrm = SquashAlnumW(stem);
+                if (nrm.size() >= 2) catalog.push_back({stem, nrm, std::wstring(sub), L"", stem});
+            }
+            RegCloseKey(hAp);
+        }
+    }
+
+    for (REFKNOWNFOLDERID fid : {FOLDERID_CommonPrograms, FOLDERID_Programs}) {
+        PWSTR p = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(fid, 0, nullptr, &p)) && p) {
+            ScanStartMenuDir(fs::path(p), 0, catalog);
+            CoTaskMemFree(p);
+        }
+    }
+
+    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IShellItem* appsRoot = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&appsRoot))) && appsRoot) {
+        IEnumShellItems* pEnum = nullptr;
+        if (SUCCEEDED(appsRoot->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&pEnum))) && pEnum) {
+            IShellItem* item = nullptr;
+            while (pEnum->Next(1, &item, nullptr) == S_OK && item) {
+                PWSTR disp = nullptr, parsing = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &disp)) && disp &&
+                    SUCCEEDED(item->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &parsing)) && parsing) {
+                    std::wstring label(disp);
+                    std::wstring aumid(parsing);
+                    std::wstring nrm = SquashAlnumW(label);
+                    if (nrm.size() >= 2 && aumid.find(L"Fluidic") == std::wstring::npos) {
+                        catalog.push_back({label, nrm, L"explorer.exe", L"shell:AppsFolder\\" + aumid, label});
+                    }
+                }
+                if (disp) CoTaskMemFree(disp);
+                if (parsing) CoTaskMemFree(parsing);
+                item->Release();
+            }
+            pEnum->Release();
+        }
+        appsRoot->Release();
+    }
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+
+    lastBuildMs = now;
+    return catalog;
+}
+
+bool CloseOrControlRunningApp(const std::wstring& rawQuery, const wchar_t* verbMode, std::wstring& outMsg) {
+    std::wstring q = TrimW(rawQuery);
+    for (const wchar_t* strip : {L"the ", L"this ", L"my ", L"app ", L"window "}) {
+        if (ToLowerW(q).rfind(strip, 0) == 0) q = TrimW(q.substr(wcslen(strip)));
+    }
+    for (const wchar_t* tail : {L" app", L" window", L" program", L" application"}) {
+        size_t tl = wcslen(tail);
+        if (q.size() > tl && ToLowerW(q).compare(q.size() - tl, tl, tail) == 0) q = TrimW(q.substr(0, q.size() - tl));
+    }
+    std::wstring sq = SquashAlnumW(q);
+    if (sq.empty()) return false;
+
+    std::wstring extraAlias = sq;
+    if (sq == L"vscode" || sq == L"visualstudiocode") extraAlias = L"code";
+    else if (sq == L"edge" || sq == L"microsoftedge") extraAlias = L"msedge";
+    else if (sq == L"word" || sq == L"microsoftword") extraAlias = L"winword";
+    else if (sq == L"powerpoint") extraAlias = L"powerpnt";
+    else if (sq == L"taskmanager") extraAlias = L"taskmgr";
+    else if (sq == L"terminal" || sq == L"windowsterminal") extraAlias = L"windowsterminal";
+    else if (sq == L"fileexplorer" || sq == L"files") extraAlias = L"explorer";
+
+    struct WinHit { HWND hwnd; DWORD pid; std::wstring proc; std::wstring title; std::wstring cls; };
+    std::vector<WinHit> hits;
+    struct EnumData { std::wstring sq, alias; std::vector<WinHit>* hits; } ed{sq, extraAlias, &hits};
+
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+        if (!IsWindowVisible(h) || IsFluidicOwnWindow(h)) return TRUE;
+        auto* d = reinterpret_cast<EnumData*>(lp);
+        wchar_t cls[96]{}, title[512]{};
+        GetClassNameW(h, cls, 95);
+        GetWindowTextW(h, title, 511);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        std::wstring proc;
+        if (pid) {
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hp) {
+                wchar_t pb[MAX_PATH]{};
+                DWORD pl = MAX_PATH;
+                if (QueryFullProcessImageNameW(hp, 0, pb, &pl)) proc = fs::path(pb).stem().wstring();
+                CloseHandle(hp);
+            }
+        }
+        std::wstring pSq = SquashAlnumW(proc);
+        std::wstring tSq = SquashAlnumW(title);
+        if (pSq == L"fluidicisland" || pSq == L"fluidicwall" || pSq == L"whisperserver") return TRUE;
+
+        bool browserMatch = ((d->sq == L"browser") &&
+            (pSq == L"brave" || pSq == L"chrome" || pSq == L"msedge" || pSq == L"firefox" || pSq == L"opera" || pSq == L"arc"));
+        bool match = browserMatch ||
+                     (pSq == d->sq || pSq == d->alias) ||
+                     (d->sq.size() >= 3 && (pSq.find(d->sq) != std::wstring::npos || pSq.find(d->alias) != std::wstring::npos || tSq.find(d->sq) != std::wstring::npos));
+        if (match) d->hits->push_back({h, pid, proc, title, cls});
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&ed));
+
+    if (hits.empty() && wcscmp(verbMode, L"kill") == 0) {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
+            if (Process32FirstW(snap, &pe)) {
+                int killed = 0;
+                do {
+                    std::wstring stem = fs::path(pe.szExeFile).stem().wstring();
+                    std::wstring pSq = SquashAlnumW(stem);
+                    if (pSq == L"explorer" || pSq == L"fluidicisland" || pSq == L"fluidicwall" || pSq == L"whisperserver") continue;
+                    if (pSq == sq || pSq == extraAlias || (sq.size() >= 4 && pSq.find(sq) != std::wstring::npos)) {
+                        HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+                        if (hp) { if (TerminateProcess(hp, 0)) killed++; CloseHandle(hp); }
+                    }
+                } while (Process32NextW(snap, &pe));
+                CloseHandle(snap);
+                if (killed > 0) { outMsg = L"Force-closed " + q; return true; }
+            } else CloseHandle(snap);
+        }
+    }
+
+    if (hits.empty()) return false;
+
+    if (wcscmp(verbMode, L"focus") == 0) {
+        ForceBringToFront(hits[0].hwnd);
+        outMsg = L"Switched to " + (hits[0].title.empty() ? hits[0].proc : hits[0].title);
+        return true;
+    }
+    if (wcscmp(verbMode, L"minimize") == 0) {
+        for (const auto& h : hits) ShowWindow(h.hwnd, SW_MINIMIZE);
+        outMsg = L"Minimized " + q;
+        return true;
+    }
+    if (wcscmp(verbMode, L"maximize") == 0) {
+        ForceBringToFront(hits[0].hwnd);
+        ShowWindow(hits[0].hwnd, SW_MAXIMIZE);
+        outMsg = L"Maximized " + q;
+        return true;
+    }
+    std::vector<DWORD> pids;
+    int closedCount = 0;
+    for (const auto& h : hits) {
+        if (ToLowerW(h.proc) == L"explorer" && h.cls != L"CabinetWClass") continue;
+        PostMessageW(h.hwnd, WM_CLOSE, 0, 0);
+        closedCount++;
+        if (std::find(pids.begin(), pids.end(), h.pid) == pids.end()) pids.push_back(h.pid);
+    }
+    if (wcscmp(verbMode, L"kill") == 0) {
+        Sleep(120);
+        for (DWORD pid : pids) {
+            HANDLE hp = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+            if (hp) {
+                wchar_t pb[MAX_PATH]{}; DWORD pl = MAX_PATH;
+                bool isShell = (QueryFullProcessImageNameW(hp, 0, pb, &pl) && ToLowerW(fs::path(pb).stem().wstring()) == L"explorer");
+                if (!isShell) TerminateProcess(hp, 0);
+                CloseHandle(hp);
+            }
+        }
+    }
+    if (closedCount > 0) {
+        outMsg = (wcscmp(verbMode, L"kill") == 0 ? L"Force-closed " : L"Closed ") + hits[0].proc;
+        return true;
+    }
+    return false;
 }
 
 std::wstring UrlEncodeW(const std::wstring& w) {
@@ -705,36 +1000,204 @@ AssistantSnapshot AssistantEngine::GetSnapshot() const {
     return s;
 }
 
-// --- Zero-Key Local Reflexes (< 5ms) ---
+// --- Zero-Key Local Reflexes (< 5ms, handles PC apps, settings, browser tabs, windows & web) ---
 bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& outOutcome) {
     std::wstring lc = ToLowerW(TrimW(input));
+    while (!lc.empty() && (lc.back() == L'.' || lc.back() == L'!' || lc.back() == L'?' || lc.back() == L',')) {
+        lc.pop_back();
+    }
+    lc = TrimW(lc);
+    for (const wchar_t* prefix : {L"hey ", L"ok ", L"okay ", L"please ", L"can you ", L"could you ", L"would you ", L"kindly ", L"just "}) {
+        size_t plen = wcslen(prefix);
+        if (lc.rfind(prefix, 0) == 0) lc = TrimW(lc.substr(plen));
+    }
+    for (const wchar_t* suffix : {L" please", L" right now", L" now", L" for me"}) {
+        size_t slen = wcslen(suffix);
+        if (lc.size() > slen && lc.compare(lc.size() - slen, slen, suffix) == 0) {
+            lc = TrimW(lc.substr(0, lc.size() - slen));
+        }
+    }
     if (lc.empty()) return false;
 
     auto contains = [&](const wchar_t* kw) { return lc.find(kw) != std::wstring::npos; };
+    auto containsAny = [&](std::initializer_list<const wchar_t*> kws) {
+        for (const wchar_t* k : kws) if (lc.find(k) != std::wstring::npos) return true;
+        return false;
+    };
 
-    if (contains(L"download")) { OpenKnownFolder(FOLDERID_Downloads); outOutcome = L"Opened Downloads"; return true; }
-    if (contains(L"document")) { OpenKnownFolder(FOLDERID_Documents); outOutcome = L"Opened Documents"; return true; }
-    if (contains(L"desktop")) { OpenKnownFolder(FOLDERID_Desktop); outOutcome = L"Opened Desktop"; return true; }
-    if (contains(L"picture")) { OpenKnownFolder(FOLDERID_Pictures); outOutcome = L"Opened Pictures"; return true; }
-    if (contains(L"music folder")) { OpenKnownFolder(FOLDERID_Music); outOutcome = L"Opened Music"; return true; }
-    if (contains(L"video folder")) { OpenKnownFolder(FOLDERID_Videos); outOutcome = L"Opened Videos"; return true; }
+    auto sendToTargetWindow = [&](const std::wstring& hint, WORD mod1, WORD vk, WORD mod2 = 0) {
+        HWND target = FindTopmostExternalWindow(hint);
+        if (target) {
+            ForceBringToFront(target);
+            Sleep(55);
+        }
+        SendKeyChord(mod1, vk, mod2);
+    };
 
-    if (contains(L"lock pc") || contains(L"lock screen") || contains(L"lock my pc")) {
+    // 1. Built-in Folders
+    if (containsAny({L"downloads", L"download folder"}) || lc == L"download") { OpenKnownFolder(FOLDERID_Downloads); outOutcome = L"Opened Downloads"; return true; }
+    if (containsAny({L"documents", L"document folder"}) || lc == L"document") { OpenKnownFolder(FOLDERID_Documents); outOutcome = L"Opened Documents"; return true; }
+    if (containsAny({L"desktop folder"}) || lc == L"open desktop") { OpenKnownFolder(FOLDERID_Desktop); outOutcome = L"Opened Desktop"; return true; }
+    if (containsAny({L"pictures folder", L"my pictures"}) || lc == L"pictures") { OpenKnownFolder(FOLDERID_Pictures); outOutcome = L"Opened Pictures"; return true; }
+    if (containsAny({L"music folder", L"my music"})) { OpenKnownFolder(FOLDERID_Music); outOutcome = L"Opened Music folder"; return true; }
+    if (containsAny({L"video folder", L"videos folder", L"my videos"})) { OpenKnownFolder(FOLDERID_Videos); outOutcome = L"Opened Videos folder"; return true; }
+    if (containsAny({L"user folder", L"home folder"})) { OpenKnownFolder(FOLDERID_Profile); outOutcome = L"Opened User folder"; return true; }
+    if (contains(L"appdata")) { OpenKnownFolder(FOLDERID_LocalAppData); outOutcome = L"Opened AppData"; return true; }
+    if (contains(L"recycle bin")) { LaunchTargetToFront(L"shell:RecycleBinFolder", L"explorer"); outOutcome = L"Opened Recycle Bin"; return true; }
+    if (containsAny({L"this pc", L"my computer"})) { LaunchTargetToFront(L"shell:MyComputerFolder", L"explorer"); outOutcome = L"Opened This PC"; return true; }
+
+    // 2. Windows Settings Subpages (ms-settings:*) — zero API key
+    struct SettingsMap { std::initializer_list<const wchar_t*> kws; const wchar_t* uri; const wchar_t* label; };
+    static const SettingsMap kSettings[] = {
+        {{L"installed app", L"apps and feature", L"apps & feature", L"uninstall", L"app feature", L"manage app"}, L"ms-settings:appsfeatures", L"Opened Installed Apps Settings"},
+        {{L"startup app", L"startup program"}, L"ms-settings:startupapps", L"Opened Startup Apps"},
+        {{L"default app", L"default browser"}, L"ms-settings:defaultapps", L"Opened Default Apps"},
+        {{L"bluetooth"}, L"ms-settings:bluetooth", L"Opened Bluetooth Settings"},
+        {{L"wi-fi", L"wifi", L"wireless"}, L"ms-settings:network-wifi", L"Opened Wi-Fi Settings"},
+        {{L"hotspot"}, L"ms-settings:network-mobilehotspot", L"Opened Mobile Hotspot Settings"},
+        {{L"vpn"}, L"ms-settings:network-vpn", L"Opened VPN Settings"},
+        {{L"network", L"ethernet", L"internet setting"}, L"ms-settings:network", L"Opened Network Settings"},
+        {{L"night light", L"blue light"}, L"ms-settings:nightlight", L"Opened Night Light Settings"},
+        {{L"display setting", L"screen resolution", L"refresh rate", L"monitor setting"}, L"ms-settings:display", L"Opened Display Settings"},
+        {{L"volume mixer"}, L"ms-settings:apps-volume", L"Opened Volume Mixer"},
+        {{L"sound setting", L"audio setting", L"speaker setting", L"microphone setting"}, L"ms-settings:sound", L"Opened Sound Settings"},
+        {{L"battery", L"power setting", L"sleep setting"}, L"ms-settings:powersleep", L"Opened Power & Battery Settings"},
+        {{L"storage setting", L"storage sense", L"disk space"}, L"ms-settings:storagesense", L"Opened Storage Settings"},
+        {{L"windows update", L"check for update", L"update setting"}, L"ms-settings:windowsupdate", L"Opened Windows Update"},
+        {{L"wallpaper", L"background setting"}, L"ms-settings:personalization-background", L"Opened Background Settings"},
+        {{L"accent color", L"color setting", L"dark mode", L"light mode"}, L"ms-settings:colors", L"Opened Color & Theme Mode Settings"},
+        {{L"theme setting", L"themes"}, L"ms-settings:themes", L"Opened Themes Settings"},
+        {{L"taskbar setting"}, L"ms-settings:taskbar", L"Opened Taskbar Settings"},
+        {{L"personalization"}, L"ms-settings:personalization", L"Opened Personalization"},
+        {{L"lock screen setting"}, L"ms-settings:lockscreen", L"Opened Lock Screen Settings"},
+        {{L"notification setting"}, L"ms-settings:notifications", L"Opened Notification Settings"},
+        {{L"windows defender", L"windows security", L"antivirus", L"virus"}, L"ms-settings:windowsdefender", L"Opened Windows Security"},
+        {{L"camera privacy"}, L"ms-settings:privacy-webcam", L"Opened Camera Privacy"},
+        {{L"microphone privacy", L"mic privacy"}, L"ms-settings:privacy-microphone", L"Opened Mic Privacy"},
+        {{L"privacy"}, L"ms-settings:privacy", L"Opened Privacy Settings"},
+        {{L"date and time", L"time setting"}, L"ms-settings:dateandtime", L"Opened Date & Time Settings"},
+        {{L"language", L"keyboard layout"}, L"ms-settings:regionlanguage", L"Opened Language Settings"},
+        {{L"touchpad"}, L"ms-settings:devices-touchpad", L"Opened Touchpad Settings"},
+        {{L"mouse setting"}, L"ms-settings:mousetouchpad", L"Opened Mouse & Touchpad"},
+        {{L"about pc", L"about system", L"pc spec", L"system setting", L"about windows"}, L"ms-settings:about", L"Opened System About"},
+        {{L"accessibility", L"ease of access"}, L"ms-settings:easeofaccess", L"Opened Accessibility"},
+        {{L"game mode", L"gaming setting"}, L"ms-settings:gaming-gamemode", L"Opened Game Mode"},
+        {{L"clipboard setting"}, L"ms-settings:clipboard", L"Opened Clipboard Settings"},
+        {{L"account setting", L"sign-in option"}, L"ms-settings:yourinfo", L"Opened Account Settings"},
+        {{L"windows setting", L"pc setting", L"open setting", L"open settings"}, L"ms-settings:", L"Opened Windows Settings"},
+    };
+    if (!contains(L"close ") && !contains(L"quit ")) {
+        for (const auto& s : kSettings) {
+            if (containsAny(s.kws)) {
+                LaunchTargetToFront(s.uri, L"settings");
+                outOutcome = s.label;
+                return true;
+            }
+        }
+    }
+
+    // 3. System / Admin Utilities
+    struct ToolMap { std::initializer_list<const wchar_t*> kws; const wchar_t* cmd; const wchar_t* hint; const wchar_t* label; };
+    static const ToolMap kSysTools[] = {
+        {{L"task manager"}, L"taskmgr.exe", L"taskmgr", L"Opened Task Manager"},
+        {{L"control panel"}, L"control.exe", L"control", L"Opened Control Panel"},
+        {{L"device manager"}, L"devmgmt.msc", L"mmc", L"Opened Device Manager"},
+        {{L"disk management"}, L"diskmgmt.msc", L"mmc", L"Opened Disk Management"},
+        {{L"windows services", L"open services", L"services console"}, L"services.msc", L"mmc", L"Opened Services"},
+        {{L"resource monitor"}, L"resmon.exe", L"perfmon", L"Opened Resource Monitor"},
+        {{L"system info", L"system information"}, L"msinfo32.exe", L"msinfo32", L"Opened System Information"},
+        {{L"event viewer"}, L"eventvwr.msc", L"mmc", L"Opened Event Viewer"},
+        {{L"registry editor", L"regedit"}, L"regedit.exe", L"regedit", L"Opened Registry Editor"},
+        {{L"screenshot", L"snip"}, L"ms-screenclip:", L"snippingtool", L"Opened Snipping Overlay"},
+        {{L"camera"}, L"microsoft.windows.camera:", L"camera", L"Opened Camera"},
+        {{L"microsoft store", L"windows store"}, L"ms-windows-store:", L"winstore", L"Opened Microsoft Store"},
+        {{L"calculator"}, L"calc.exe", L"calculator", L"Opened Calculator"},
+    };
+    if (!contains(L"close ") && !contains(L"quit ") && !contains(L"kill ")) {
+        for (const auto& t : kSysTools) {
+            if (containsAny(t.kws) || lc == L"services" || lc == L"calc") {
+                if (lc == L"services") { LaunchTargetToFront(L"services.msc", L"mmc"); outOutcome = L"Opened Services"; return true; }
+                if (lc == L"calc") { LaunchTargetToFront(L"calc.exe", L"calculator"); outOutcome = L"Opened Calculator"; return true; }
+                LaunchTargetToFront(t.cmd, t.hint);
+                outOutcome = t.label;
+                return true;
+            }
+        }
+    }
+
+    // 4. Browser Tab & Navigation Reflexes (automatically focuses the browser window first!)
+    if (contains(L"tab") && containsAny({L"reopen", L"undo", L"restore"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, 'T', VK_SHIFT);
+        outOutcome = L"Reopened closed tab";
+        return true;
+    }
+    if (contains(L"tab") && containsAny({L"close", L"shut", L"kill"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, 'W');
+        outOutcome = L"Closed browser tab";
+        return true;
+    }
+    if (contains(L"tab") && containsAny({L"new", L"open", L"another"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, 'T');
+        outOutcome = L"Opened new browser tab";
+        return true;
+    }
+    if (contains(L"tab") && containsAny({L"next", L"right", L"switch"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, VK_TAB);
+        outOutcome = L"Switched to next tab";
+        return true;
+    }
+    if (contains(L"tab") && containsAny({L"previous", L"prev", L"left"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, VK_TAB, VK_SHIFT);
+        outOutcome = L"Switched to previous tab";
+        return true;
+    }
+    if (containsAny({L"refresh page", L"reload page", L"refresh tab", L"reload tab"}) || lc == L"refresh" || lc == L"reload") {
+        sendToTargetWindow(L"browser", 0, VK_F5);
+        outOutcome = L"Reloaded page";
+        return true;
+    }
+    if (containsAny({L"go back", L"previous page", L"back page"})) {
+        sendToTargetWindow(L"browser", VK_MENU, VK_LEFT);
+        outOutcome = L"Went back";
+        return true;
+    }
+    if (containsAny({L"go forward", L"next page", L"forward page"})) {
+        sendToTargetWindow(L"browser", VK_MENU, VK_RIGHT);
+        outOutcome = L"Went forward";
+        return true;
+    }
+    if (containsAny({L"incognito", L"private window", L"private browsing"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, 'N', VK_SHIFT);
+        outOutcome = L"Opened private window";
+        return true;
+    }
+    if (containsAny({L"browser history", L"open history", L"show history"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, 'H');
+        outOutcome = L"Opened browser history";
+        return true;
+    }
+    if (containsAny({L"bookmark this", L"bookmark page", L"bookmark tab"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, 'D');
+        outOutcome = L"Bookmarked page";
+        return true;
+    }
+    if (contains(L"zoom in")) { sendToTargetWindow(L"", VK_CONTROL, VK_OEM_PLUS); outOutcome = L"Zoomed in"; return true; }
+    if (contains(L"zoom out")) { sendToTargetWindow(L"", VK_CONTROL, VK_OEM_MINUS); outOutcome = L"Zoomed out"; return true; }
+    if (contains(L"reset zoom")) { sendToTargetWindow(L"", VK_CONTROL, '0'); outOutcome = L"Reset zoom"; return true; }
+    if (containsAny({L"full screen", L"fullscreen"})) { sendToTargetWindow(L"", 0, VK_F11); outOutcome = L"Toggled fullscreen"; return true; }
+
+    // 5. Window Management, Desktops, System Shortcuts & Audio/Brightness
+    if (containsAny({L"lock pc", L"lock screen", L"lock my pc", L"lock computer"})) {
         LockWorkStation();
         outOutcome = L"Locked PC";
         return true;
     }
-    if (contains(L"screenshot") || contains(L"snip")) {
-        ShellExecuteW(nullptr, L"open", L"ms-screenclip:", nullptr, nullptr, SW_SHOWNORMAL);
-        outOutcome = L"Opened Snipping overlay";
-        return true;
-    }
-    if (contains(L"quieter") || contains(L"volume down") || contains(L"lower volume")) {
+    if (containsAny({L"quieter", L"volume down", L"lower volume", L"decrease volume"})) {
         if (cb_.adjustVolume) cb_.adjustVolume(-0.12f);
         outOutcome = L"Volume -12%";
         return true;
     }
-    if (contains(L"louder") || contains(L"volume up") || contains(L"turn up")) {
+    if (containsAny({L"louder", L"volume up", L"increase volume", L"turn up"})) {
         if (cb_.adjustVolume) cb_.adjustVolume(0.12f);
         outOutcome = L"Volume +12%";
         return true;
@@ -744,7 +1207,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         outOutcome = L"Unmuted audio";
         return true;
     }
-    if (contains(L"mute mic") || contains(L"unmute mic")) {
+    if (containsAny({L"mute mic", L"unmute mic", L"mute microphone"})) {
         if (cb_.toggleMicMute) cb_.toggleMicMute();
         outOutcome = L"Toggled microphone";
         return true;
@@ -754,78 +1217,134 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         outOutcome = L"Muted audio";
         return true;
     }
-    if (lc == L"play" || lc == L"pause" || contains(L"play pause") || contains(L"resume music")) {
+    if (lc == L"play" || lc == L"pause" || containsAny({L"play pause", L"resume music", L"pause music", L"pause song", L"play music", L"stop music"})) {
         if (cb_.mediaPlayPause) cb_.mediaPlayPause();
         outOutcome = L"Toggled playback";
         return true;
     }
-    if (contains(L"next song") || contains(L"next track") || contains(L"skip song")) {
+    if (containsAny({L"next song", L"next track", L"skip song", L"skip track"})) {
         if (cb_.mediaNext) cb_.mediaNext();
         outOutcome = L"Next track";
         return true;
     }
-    if (contains(L"prev") && (contains(L"song") || contains(L"track"))) {
+    if (contains(L"prev") && containsAny({L"song", L"track"})) {
         if (cb_.mediaPrev) cb_.mediaPrev();
         outOutcome = L"Previous track";
         return true;
     }
-    if (contains(L"brightness up") || contains(L"brighter")) {
+    if (containsAny({L"brightness up", L"brighter", L"increase brightness"})) {
         if (cb_.adjustBrightness) cb_.adjustBrightness(12);
         outOutcome = L"Brightness +12%";
         return true;
     }
-    if (contains(L"brightness down") || contains(L"dimmer")) {
+    if (containsAny({L"brightness down", L"dimmer", L"decrease brightness", L"lower brightness"})) {
         if (cb_.adjustBrightness) cb_.adjustBrightness(-12);
         outOutcome = L"Brightness -12%";
         return true;
     }
-    if (contains(L"snap left")) { SendKeyChord(VK_LWIN, VK_LEFT); outOutcome = L"Snapped window left"; return true; }
-    if (contains(L"snap right")) { SendKeyChord(VK_LWIN, VK_RIGHT); outOutcome = L"Snapped window right"; return true; }
-    if (contains(L"maximize")) { SendKeyChord(VK_LWIN, VK_UP); outOutcome = L"Maximized window"; return true; }
-    if (contains(L"minimize")) { SendKeyChord(VK_LWIN, VK_DOWN); outOutcome = L"Minimized window"; return true; }
-    if (contains(L"new tab")) { SendKeyChord(VK_CONTROL, 'T'); outOutcome = L"Opened new tab"; return true; }
-    if (contains(L"close tab")) { SendKeyChord(VK_CONTROL, 'W'); outOutcome = L"Closed tab"; return true; }
+    if (contains(L"snap left"))  { sendToTargetWindow(L"", VK_LWIN, VK_LEFT);  outOutcome = L"Snapped window left";  return true; }
+    if (contains(L"snap right")) { sendToTargetWindow(L"", VK_LWIN, VK_RIGHT); outOutcome = L"Snapped window right"; return true; }
+    if (containsAny({L"show desktop", L"minimize all"})) { SendKeyChord(VK_LWIN, 'D'); outOutcome = L"Toggled Desktop"; return true; }
+    if (containsAny({L"task view", L"show all windows"})) { SendKeyChord(VK_LWIN, VK_TAB); outOutcome = L"Opened Task View"; return true; }
+    if (containsAny({L"switch window", L"alt tab"})) { SendKeyChord(VK_MENU, VK_TAB); outOutcome = L"Switched window"; return true; }
+    if (containsAny({L"quick settings", L"control center", L"action center"})) { SendKeyChord(VK_LWIN, 'A'); outOutcome = L"Opened Quick Settings"; return true; }
+    if (containsAny({L"notification center", L"open notifications"})) { SendKeyChord(VK_LWIN, 'N'); outOutcome = L"Opened Notifications"; return true; }
+    if (containsAny({L"clipboard history", L"open clipboard"})) { SendKeyChord(VK_LWIN, 'V'); outOutcome = L"Opened Clipboard"; return true; }
+    if (containsAny({L"emoji", L"open emoji"})) { SendKeyChord(VK_LWIN, VK_OEM_PERIOD); outOutcome = L"Opened Emoji Picker"; return true; }
+    if (contains(L"new desktop")) { SendKeyChord(VK_LWIN, 'D', VK_CONTROL); outOutcome = L"Created virtual desktop"; return true; }
+    if (contains(L"next desktop")) { SendKeyChord(VK_LWIN, VK_RIGHT, VK_CONTROL); outOutcome = L"Next virtual desktop"; return true; }
+    if (containsAny({L"previous desktop", L"prev desktop"})) { SendKeyChord(VK_LWIN, VK_LEFT, VK_CONTROL); outOutcome = L"Previous virtual desktop"; return true; }
+    if (contains(L"close desktop")) { SendKeyChord(VK_LWIN, VK_F4, VK_CONTROL); outOutcome = L"Closed virtual desktop"; return true; }
+    if (containsAny({L"close this window", L"close the window", L"close window", L"close current window", L"close this app", L"close active app"})) {
+        HWND target = FindTopmostExternalWindow();
+        if (target) {
+            PostMessageW(target, WM_CLOSE, 0, 0);
+            outOutcome = L"Closed active window";
+        } else {
+            outOutcome = L"No active window to close";
+        }
+        return true;
+    }
 
-    if (contains(L"open youtube") || lc == L"youtube") {
-        LaunchTargetToFront(L"https://www.youtube.com", L"browser");
-        outOutcome = L"Opened YouTube";
-        return true;
-    }
-    if (contains(L"open gmail") || contains(L"check gmail")) {
-        LaunchTargetToFront(L"https://mail.google.com", L"browser");
-        outOutcome = L"Opened Gmail";
-        return true;
-    }
-    if (contains(L"open notepad") || lc == L"notepad") {
-        LaunchTargetToFront(L"notepad.exe", L"notepad");
-        outOutcome = L"Opened Notepad";
-        return true;
-    }
-    if (contains(L"calculator") || lc == L"calc") {
-        LaunchTargetToFront(L"calc.exe", L"calculator");
-        outOutcome = L"Opened Calculator";
-        return true;
-    }
-    if (contains(L"open settings") || contains(L"windows settings")) {
-        LaunchTargetToFront(L"ms-settings:", L"settings");
-        outOutcome = L"Opened Windows Settings";
-        return true;
-    }
-    if (contains(L"open browser") || contains(L"open chrome") || contains(L"open brave")) {
-        std::wstring b = contains(L"chrome") ? L"chrome.exe" : L"brave.exe";
-        LaunchTargetToFront(b, contains(L"chrome") ? L"chrome" : L"brave");
-        outOutcome = L"Opened Browser";
-        return true;
-    }
-    if (lc.rfind(L"search ", 0) == 0 || lc.rfind(L"google ", 0) == 0) {
-        size_t sp = input.find(L' ');
-        std::wstring q = (sp != std::wstring::npos) ? TrimW(input.substr(sp + 1)) : L"";
-        if (!q.empty()) {
-            LaunchTargetToFront(L"https://www.google.com/search?q=" + UrlEncodeW(q), L"browser");
-            outOutcome = L"Searched: " + q;
+    // 6. Close / Quit / Force Kill any specific running app
+    static const wchar_t* kKillVerbs[]  = {L"force close ", L"force quit ", L"kill ", L"end task "};
+    static const wchar_t* kCloseVerbs[] = {L"close ", L"quit ", L"exit ", L"shut down "};
+    for (const wchar_t* kv : kKillVerbs) {
+        if (lc.rfind(kv, 0) == 0) {
+            std::wstring q = TrimW(lc.substr(wcslen(kv)));
+            if (CloseOrControlRunningApp(q, L"kill", outOutcome)) return true;
+            outOutcome = L"Couldn't find running app: " + q;
             return true;
         }
     }
+    for (const wchar_t* cv : kCloseVerbs) {
+        if (lc.rfind(cv, 0) == 0) {
+            std::wstring q = TrimW(lc.substr(wcslen(cv)));
+            if (q == L"pc" || q == L"computer" || q == L"laptop") break;
+            if (CloseOrControlRunningApp(q, L"close", outOutcome)) return true;
+            outOutcome = q + L" isn't currently open";
+            return true;
+        }
+    }
+
+    if (lc.rfind(L"minimize ", 0) == 0) {
+        std::wstring q = TrimW(lc.substr(9));
+        if (CloseOrControlRunningApp(q, L"minimize", outOutcome)) return true;
+    }
+    if (lc == L"minimize") { sendToTargetWindow(L"", VK_LWIN, VK_DOWN); outOutcome = L"Minimized window"; return true; }
+    if (lc.rfind(L"maximize ", 0) == 0) {
+        std::wstring q = TrimW(lc.substr(9));
+        if (CloseOrControlRunningApp(q, L"maximize", outOutcome)) return true;
+    }
+    if (lc == L"maximize") { sendToTargetWindow(L"", VK_LWIN, VK_UP); outOutcome = L"Maximized window"; return true; }
+
+    // 7. Websites & Web Search
+    if (lc.rfind(L"search youtube for ", 0) == 0 || lc.rfind(L"youtube search ", 0) == 0) {
+        std::wstring q = TrimW(lc.substr(lc.rfind(L"search youtube for ", 0) == 0 ? 19 : 15));
+        if (!q.empty()) {
+            LaunchTargetToFront(L"https://www.youtube.com/results?search_query=" + UrlEncodeW(q), L"browser");
+            outOutcome = L"Searched YouTube: " + q;
+            return true;
+        }
+    }
+    if (lc.rfind(L"search ", 0) == 0 || lc.rfind(L"google ", 0) == 0) {
+        size_t sp = lc.find(L' ');
+        std::wstring q = (sp != std::wstring::npos) ? TrimW(lc.substr(sp + 1)) : L"";
+        if (q.rfind(L"for ", 0) == 0) q = TrimW(q.substr(4));
+        if (!q.empty()) {
+            LaunchTargetToFront(L"https://www.google.com/search?q=" + UrlEncodeW(q), L"browser");
+            outOutcome = L"Searched Google: " + q;
+            return true;
+        }
+    }
+
+    struct SiteMap { const wchar_t* kw; const wchar_t* url; const wchar_t* label; };
+    static const SiteMap kSites[] = {
+        {L"youtube",         L"https://www.youtube.com",         L"YouTube"},
+        {L"gmail",           L"https://mail.google.com",         L"Gmail"},
+        {L"google docs",     L"https://docs.google.com",         L"Google Docs"},
+        {L"google drive",    L"https://drive.google.com",        L"Google Drive"},
+        {L"google sheets",   L"https://sheets.google.com",       L"Google Sheets"},
+        {L"google calendar", L"https://calendar.google.com",     L"Google Calendar"},
+        {L"google maps",     L"https://maps.google.com",         L"Google Maps"},
+        {L"github",          L"https://github.com",              L"GitHub"},
+        {L"chatgpt",         L"https://chatgpt.com",             L"ChatGPT"},
+        {L"claude",          L"https://claude.ai",               L"Claude"},
+        {L"gemini",          L"https://gemini.google.com",       L"Gemini"},
+        {L"perplexity",      L"https://www.perplexity.ai",       L"Perplexity"},
+        {L"reddit",          L"https://www.reddit.com",          L"Reddit"},
+        {L"instagram",       L"https://www.instagram.com",       L"Instagram"},
+        {L"twitter",         L"https://x.com",                   L"X / Twitter"},
+        {L"linkedin",        L"https://www.linkedin.com",        L"LinkedIn"},
+        {L"netflix",         L"https://www.netflix.com",         L"Netflix"},
+        {L"prime video",     L"https://www.primevideo.com",      L"Prime Video"},
+        {L"whatsapp web",    L"https://web.whatsapp.com",        L"WhatsApp Web"},
+        {L"spotify web",     L"https://open.spotify.com",        L"Spotify Web"},
+        {L"wikipedia",       L"https://www.wikipedia.org",       L"Wikipedia"},
+        {L"amazon",          L"https://www.amazon.in",           L"Amazon"},
+    };
+
+    // 8. Timers, Vault Diary, Screen Coaches
     if (contains(L"timer")) {
         double mins = 25.0;
         for (size_t i = 0; i < lc.size(); ++i) {
@@ -838,7 +1357,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         outOutcome = L"Started " + std::to_wstring(static_cast<int>(mins)) + L"m timer";
         return true;
     }
-    if (contains(L"where did i leave off") || contains(L"last time") || contains(L"diary")) {
+    if (containsAny({L"where did i leave off", L"last time", L"diary"})) {
         if (vault_) {
             auto d = vault_->GetRecentDiary(4);
             if (d.empty()) {
@@ -853,90 +1372,96 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
             return true;
         }
     }
-    if (contains(L"check my work") || contains(L"red pen")) {
+    if (containsAny({L"check my work", L"red pen"})) {
         TriggerRedPenCheck();
         outOutcome = L"Checking screen work with Red Pen...";
         return true;
     }
-    if (contains(L"coach me on speaking") || contains(L"speaking practice")) {
+    if (containsAny({L"coach me on speaking", L"speaking practice"})) {
         StartCoach(0, 3);
         outOutcome = L"Started 3m Speaking Practice";
         return true;
     }
 
-    // Port of companion/src/reflex/soundslike.js: fuzzy match "open/launch/start <app>"
-    static const wchar_t* kOpenVerbs[] = {L"open up ", L"pull up ", L"bring up ", L"switch to ", L"launch ", L"start ", L"open "};
+    // 9. Open / Launch / Switch to ANY installed app, running window, or website on this PC!
+    static const wchar_t* kOpenVerbs[] = {L"open up ", L"pull up ", L"bring up ", L"switch to ", L"go to ", L"focus ", L"show ", L"launch ", L"start ", L"open "};
     std::wstring target;
+    bool preferSwitchOnly = false;
     for (const wchar_t* v : kOpenVerbs) {
         size_t pos = lc.find(v);
         if (pos != std::wstring::npos && pos < 20) {
             target = TrimW(lc.substr(pos + wcslen(v)));
+            preferSwitchOnly = (wcscmp(v, L"switch to ") == 0 || wcscmp(v, L"focus ") == 0 || wcscmp(v, L"go to ") == 0);
             break;
         }
     }
+    if (target.empty() && lc.size() >= 3) {
+        for (const auto& sm : kSites) {
+            if (lc == sm.kw) { LaunchTargetToFront(sm.url, L"browser"); outOutcome = std::wstring(L"Opened ") + sm.label; return true; }
+        }
+        target = lc;
+    }
+
     if (!target.empty()) {
-        // Strip trailing "for me", "please", "now", "app"
-        for (const wchar_t* tail : {L" please", L" app", L" now", L" for me", L".", L"!", L"?"}) {
+        for (const wchar_t* lead : {L"the ", L"my ", L"app "}) {
+            if (target.rfind(lead, 0) == 0) target = TrimW(target.substr(wcslen(lead)));
+        }
+        for (const wchar_t* tail : {L" application", L" program", L" app"}) {
             size_t tlen = wcslen(tail);
             if (target.size() > tlen && target.compare(target.size() - tlen, tlen, tail) == 0) {
                 target = TrimW(target.substr(0, target.size() - tlen));
             }
         }
-        struct BuiltinApp { const wchar_t* alias; const wchar_t* cmd; const wchar_t* label; };
-        static const BuiltinApp kApps[] = {
-            {L"spotify", L"spotify:", L"Spotify"},
-            {L"brave", L"brave.exe", L"Brave"},
-            {L"chrome", L"chrome.exe", L"Chrome"},
-            {L"edge", L"msedge.exe", L"Edge"},
-            {L"discord", L"discord:", L"Discord"},
-            {L"whatsapp", L"whatsapp:", L"WhatsApp"},
-            {L"vscode", L"code", L"VS Code"},
-            {L"visualstudiocode", L"code", L"VS Code"},
-            {L"explorer", L"explorer.exe", L"File Explorer"},
-            {L"taskmanager", L"taskmgr.exe", L"Task Manager"},
-            {L"terminal", L"wt.exe", L"Terminal"},
-            {L"cmd", L"cmd.exe", L"Command Prompt"},
-            {L"paint", L"mspaint.exe", L"Paint"},
-            {L"word", L"winword.exe", L"Word"},
-            {L"excel", L"excel.exe", L"Excel"},
-            {L"powerpoint", L"powerpnt.exe", L"PowerPoint"},
-        };
-        auto squash = [](const std::wstring& s) {
-            std::wstring o;
-            for (wchar_t c : s) if ((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9')) o.push_back(c);
-            return o;
-        };
-        auto levDist = [](const std::wstring& a, const std::wstring& b) {
-            size_t m = a.size(), n = b.size();
-            std::vector<size_t> prev(n + 1), cur(n + 1);
-            for (size_t j = 0; j <= n; ++j) prev[j] = j;
-            for (size_t i = 1; i <= m; ++i) {
-                cur[0] = i;
-                for (size_t j = 1; j <= n; ++j) {
-                    size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
-                    cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
-                }
-                prev.swap(cur);
-            }
-            return prev[n];
-        };
-        std::wstring sqT = squash(target);
-        double bestScore = 0.0;
-        const BuiltinApp* bestApp = nullptr;
-        if (sqT.size() >= 3) {
-            for (const auto& ap : kApps) {
-                std::wstring sqA = ap.alias;
-                size_t mx = std::max(sqT.size(), sqA.size());
-                double sim = 1.0 - static_cast<double>(levDist(sqT, sqA)) / static_cast<double>(mx);
-                if (sim > bestScore) { bestScore = sim; bestApp = &ap; }
+
+        for (const wchar_t* tld : {L".com", L".org", L".net", L".io", L".ai", L".in", L".dev", L".edu"}) {
+            if (target.find(tld) != std::wstring::npos && target.find(L' ') == std::wstring::npos) {
+                std::wstring url = (target.rfind(L"http", 0) == 0) ? target : (L"https://" + target);
+                LaunchTargetToFront(url, L"browser");
+                outOutcome = L"Opened " + target;
+                return true;
             }
         }
-        if (bestApp && bestScore >= 0.60) {
-            LaunchTargetToFront(bestApp->cmd, bestApp->alias);
-            outOutcome = std::wstring(L"Opened ") + bestApp->label;
+
+        for (const auto& sm : kSites) {
+            if (target == sm.kw) {
+                LaunchTargetToFront(sm.url, L"browser");
+                outOutcome = std::wstring(L"Opened ") + sm.label;
+                return true;
+            }
+        }
+
+        if (preferSwitchOnly && CloseOrControlRunningApp(target, L"focus", outOutcome)) {
             return true;
         }
+
+        std::wstring sqT = SquashAlnumW(target);
+        if (sqT.size() >= 2) {
+            const auto& catalog = GetInstalledAppsCatalog();
+            double bestScore = 0.0;
+            const DiscoveredApp* bestApp = nullptr;
+            for (const auto& ap : catalog) {
+                if (ap.norm == sqT) { bestApp = &ap; bestScore = 1.0; break; }
+                double score = 0.0;
+                if (sqT.size() >= 3 && ap.norm.find(sqT) != std::wstring::npos) {
+                    score = 0.84 + 0.12 * (static_cast<double>(sqT.size()) / static_cast<double>(ap.norm.size()));
+                } else if (ap.norm.size() >= 4 && sqT.find(ap.norm) != std::wstring::npos) {
+                    score = 0.78;
+                } else if (sqT.size() >= 4) {
+                    size_t mx = std::max(sqT.size(), ap.norm.size());
+                    score = 1.0 - static_cast<double>(LevDistW(sqT, ap.norm)) / static_cast<double>(mx);
+                }
+                if (score > bestScore) { bestScore = score; bestApp = &ap; }
+            }
+            if (bestApp && bestScore >= 0.65) {
+                LaunchTargetToFront(bestApp->cmd, bestApp->focusHint, bestApp->args);
+                outOutcome = L"Opened " + bestApp->label;
+                return true;
+            }
+        }
+
+        if (CloseOrControlRunningApp(target, L"focus", outOutcome)) return true;
     }
+
     return false;
 }
 
