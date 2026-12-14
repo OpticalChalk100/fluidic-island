@@ -3,9 +3,11 @@
 #include <windowsx.h>
 #include <timeapi.h>
 #include <dwmapi.h>
+#include <shlobj.h>
 #include <cstdio>
 #include <fstream>
 #include <filesystem>
+#include <thread>
 
 static void AppLog(const char* msg, DWORD err = 0) {
     std::ofstream f(WideToUtf8(GetDataDir() + L"\\startup.log"), std::ios::app);
@@ -22,6 +24,11 @@ constexpr UINT_PTR TIMER_FG = 3;
 constexpr int HOTKEY_TOGGLE = 1001;
 constexpr int HOTKEY_MIC_MUTE = 1002;
 constexpr int HOTKEY_DESKTOP_ICONS = 1004;
+constexpr int HOTKEY_VOICE_ASK = 1005;
+constexpr int HOTKEY_DICTATE = 1006;
+constexpr int HOTKEY_POINT_ASK = 1007;
+constexpr int HOTKEY_RED_PEN = 1008;
+constexpr int HOTKEY_PANIC_STOP = 1009;
 
 constexpr UINT CMD_TRAY_OPEN = 2001;
 constexpr UINT CMD_TRAY_THEME = 2002;
@@ -111,11 +118,18 @@ FluidicIslandApp::~FluidicIslandApp() {
     mirror_.Stop();
     phoneShare_.Stop();
     if (hwnd_) {
+        assistant_.Shutdown();
+        overlay_.Shutdown();
         RevokeDragDrop(hwnd_);
         RemoveClipboardFormatListener(hwnd_);
         UnregisterHotKey(hwnd_, HOTKEY_TOGGLE);
         UnregisterHotKey(hwnd_, HOTKEY_MIC_MUTE);
         UnregisterHotKey(hwnd_, HOTKEY_DESKTOP_ICONS);
+        UnregisterHotKey(hwnd_, HOTKEY_VOICE_ASK);
+        UnregisterHotKey(hwnd_, HOTKEY_DICTATE);
+        UnregisterHotKey(hwnd_, HOTKEY_POINT_ASK);
+        UnregisterHotKey(hwnd_, HOTKEY_RED_PEN);
+        UnregisterHotKey(hwnd_, HOTKEY_PANIC_STOP);
         RemoveTrayIcon();
     }
     if (trayIcon_) {
@@ -164,6 +178,53 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     RegisterHotKey(hwnd_, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, VK_SPACE);
     RegisterHotKey(hwnd_, HOTKEY_MIC_MUTE, MOD_CONTROL | MOD_ALT, 'M');
     RegisterHotKey(hwnd_, HOTKEY_DESKTOP_ICONS, MOD_CONTROL | MOD_ALT, 'I'); // Ctrl+Alt+I to toggle desktop icons
+    RegisterHotKey(hwnd_, HOTKEY_VOICE_ASK, MOD_CONTROL | MOD_ALT, 'V');
+    RegisterHotKey(hwnd_, HOTKEY_DICTATE, MOD_CONTROL | MOD_ALT, 'D');
+    RegisterHotKey(hwnd_, HOTKEY_POINT_ASK, MOD_CONTROL | MOD_ALT, 'P');
+    RegisterHotKey(hwnd_, HOTKEY_RED_PEN, MOD_CONTROL | MOD_ALT, 'K');
+    RegisterHotKey(hwnd_, HOTKEY_PANIC_STOP, MOD_CONTROL | MOD_SHIFT, VK_SPACE);
+
+    overlay_.Init(hInst_);
+    AssistantCallbacks acb;
+    acb.showToast = [this](const std::wstring& msg) { ShowToast(msg); };
+    acb.switchTab = [this](int) { SwitchTab(IslandTab::AI); SetExpanded(true); };
+    acb.startTimer = [this](double mins) {
+        timer_.running = true;
+        timer_.finished = false;
+        timer_.stopwatch = false;
+        timer_.totalSec = mins * 60.0;
+        timer_.remainingSec = timer_.totalSec;
+        timer_.lastTick = std::chrono::steady_clock::now();
+        EnsureFastTimer();
+    };
+    acb.toggleMicMute = [this]() { media_.ToggleMicMute(); };
+    acb.adjustVolume = [this](float dv) { media_.AdjustMasterVolume(dv); volumeToast_ = 1.6f; };
+    acb.setMute = [this](bool mu) { if (media_.GetSnapshot().masterMuted != mu) media_.ToggleMute(); };
+    acb.mediaPlayPause = [this]() { media_.PlayPause(); };
+    acb.mediaNext = [this]() { media_.Next(); };
+    acb.mediaPrev = [this]() { media_.Previous(); };
+    acb.adjustBrightness = [this](int dp) { brightnessPct_ = brightness_.Adjust(dp, activeMonitor_); brightnessToast_ = 1.6f; };
+    acb.notifyUi = [this](const std::wstring& code) {
+        if (code == L"ASK_FIRST") {
+            userWantsVisible_ = true;
+            EnsureFastTimer();
+        }
+    };
+    acb.getIslandAnchorPx = [this]() -> POINT {
+        POINT org{0, 0};
+        ClientToScreen(hwnd_, &org);
+        D2D1_RECT_F b = renderer_.GetCurrentBounds();
+        return POINT{
+            org.x + static_cast<LONG>(((b.left + b.right) * 0.5f) * dpiScale_),
+            org.y + static_cast<LONG>(b.bottom * dpiScale_)
+        };
+    };
+    assistant_.Init(hwnd_, &vault_, &overlay_, std::move(acb));
+    std::thread([this]() {
+        vault_.Load();
+        vault_.ReindexFolders();
+        if (hwnd_) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+    }).detach();
 
     // Sample wallpaper accent synchronously after window creation for immediate theme colors
     if (SampleWallpaperAccent(wallpaperAccent_)) {
@@ -457,7 +518,7 @@ void FluidicIslandApp::ExitEditMode(bool commit) {
             store_.SetQuickNote(editBuffer_);
             ShowToast(L"Note saved");
         } else if (editMode_ == 3 && !editBuffer_.empty()) {
-            ShowToast(L"Voice assistant removed");
+            assistant_.SubmitAsk(editBuffer_);
         }
     }
     editMode_ = 0;
@@ -802,8 +863,8 @@ void FluidicIslandApp::RefreshFluidicWallTheme() {
 static void DescribeHitZone(const HitZone& hz, bool expanded, std::wstring& outName, std::wstring& outAutoId) {
     switch (hz.action) {
         case HitAction::SelectTab: {
-            static constexpr const wchar_t* kTabs[] = {L"Now", L"Media", L"System", L"Shelf", L"Clipboard", L"Timers", L"Notes"};
-            int idx = (hz.payload >= 0 && hz.payload < 7) ? hz.payload : 0;
+            static constexpr const wchar_t* kTabs[] = {L"Now", L"Media", L"System", L"Shelf", L"Clipboard", L"Timers", L"Notes", L"AI"};
+            int idx = (hz.payload >= 0 && hz.payload < 8) ? hz.payload : 0;
             outName = std::wstring(kTabs[idx]) + L" Tab";
             outAutoId = L"Tab_" + std::to_wstring(idx);
             return;
@@ -849,6 +910,13 @@ static void DescribeHitZone(const HitZone& hz, bool expanded, std::wstring& outN
         case HitAction::TimerAdjust: outName = (hz.payload >= 0) ? L"Add One Minute" : L"Subtract One Minute"; outAutoId = L"TimerAdjust"; return;
         case HitAction::MediaShuffle: outName = L"Toggle Shuffle"; outAutoId = L"MediaShuffle"; return;
         case HitAction::MediaRepeat: outName = L"Toggle Repeat"; outAutoId = L"MediaRepeat"; return;
+        case HitAction::AiSubTab:
+            outName = L"AI Subtab " + std::to_wstring(hz.payload);
+            outAutoId = L"AiSubTab_" + std::to_wstring(hz.payload);
+            return;
+        case HitAction::AiStartEdit: outName = L"Ask Input"; outAutoId = L"AiStartEdit"; return;
+        case HitAction::AiAskFirstAccept: outName = L"Ask First Yes"; outAutoId = L"AiAskFirstAccept"; return;
+        case HitAction::AiAskFirstDecline: outName = L"Ask First No"; outAutoId = L"AiAskFirstDecline"; return;
         default: outName = L"Island Control"; outAutoId = L"Control_" + std::to_wstring(static_cast<int>(hz.action)); return;
     }
 }
@@ -1021,6 +1089,14 @@ void FluidicIslandApp::Tick() {
         if (micToast_ > 0.01f) targetW = std::max(targetW, 246.0f);
         if (btToast_ > 0.01f) targetW = std::max(targetW, 294.0f);
         if (dragHover_ > 0.01f) targetW = 298.0f;
+        auto aiSnapTmp = assistant_.GetSnapshot();
+        if (aiSnapTmp.askFirst.active || morningBannerActive_ ||
+            aiSnapTmp.phase == AssistantPhase::Listening ||
+            aiSnapTmp.phase == AssistantPhase::Dictating ||
+            aiSnapTmp.phase == AssistantPhase::Thinking ||
+            aiSnapTmp.phase == AssistantPhase::HandsWorking) {
+            targetW = std::max(targetW, 344.0f);
+        }
         targetW += 6.0f * hoverSpring_.val;
         targetH += 1.5f * hoverSpring_.val;
     }
@@ -1148,6 +1224,40 @@ void FluidicIslandApp::Tick() {
     model.statusToast = statusToast_;
     model.statusToastAlpha = statusToastAlpha_;
 
+    assistant_.Tick(dt);
+    model.aiSubTab = aiSubTab_;
+    model.aiState = assistant_.GetSnapshot();
+    if (expanded_ && activeTab_ == IslandTab::AI) {
+        model.vaultFolders = vault_.GetFolders();
+        model.vaultDeadlines = vault_.GetDeadlines();
+        model.constellation = vault_.GetConstellation();
+        model.routines = vault_.GetRoutines();
+        model.guides = vault_.GetGuides();
+        model.watches = vault_.GetWatches();
+        model.diary = vault_.GetRecentDiary(6);
+        model.morning = vault_.GetMorningConfig();
+    }
+    if (!morningOfferDone_ && animTimeSec_ > 2.5) {
+        morningOfferDone_ = true;
+        if (vault_.ShouldOfferMorningToday()) {
+            morningBannerActive_ = true;
+            morningCountdownSec_ = 5.0f;
+        }
+    }
+    if (morningBannerActive_) {
+        morningCountdownSec_ -= dt;
+        if (morningCountdownSec_ <= 0.0f) {
+            morningBannerActive_ = false;
+            auto mc = vault_.GetMorningConfig();
+            if (mc.mode == 0) {
+                vault_.MarkMorningRanToday();
+                ShowToast(L"Morning Brief ready in AI tab");
+            } else {
+                vault_.MarkMorningRanToday();
+            }
+        }
+    }
+
     // --- Three-layer theme blending (synced with FluidicWall taskbar) ---
     static float songBlend_ = 0.0f;
     static float audioBlend_ = 0.0f;
@@ -1219,6 +1329,9 @@ void FluidicIslandApp::Tick() {
     model.adaptiveAccent = liveA;
     model.adaptiveSecondary = liveB;
 
+    overlay_.SetAccentColor(liveA);
+    overlay_.Tick(dt, animTimeSec_);
+
     renderer_.Render(model);
 
     {
@@ -1261,7 +1374,9 @@ void FluidicIslandApp::Tick() {
                     expanded_ || (model.media.isPlaying && model.media.isMusic) || model.media.beatEnergy > 0.02f ||
                     timer_.running || volumeToast_ > 0.0f || brightnessToast_ > 0.0f ||
                     micToast_ > 0.0f || btToast_ > 0.0f || statusToastAlpha_ > 0.0f ||
-                    tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_;
+                    tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_ ||
+                    overlay_.HasActiveVisuals() || morningBannerActive_ ||
+                    model.aiState.phase != AssistantPhase::Idle;
     if (needFast && !fastTimerActive_) {
         EnsureFastTimer();
     } else if (!needFast && fastTimerActive_) {
@@ -1773,6 +1888,189 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
                 }
             }
             break;
+        case HitAction::ShelfIngestVault: {
+            auto sh = store_.GetShelf();
+            if (static_cast<size_t>(hz.payload) < sh.size()) {
+                int added = vault_.IngestFile(sh[static_cast<size_t>(hz.payload)].path);
+                if (added > 0) {
+                    for (const auto& dl : vault_.GetDeadlines()) {
+                        if (!dl.done) store_.AddTodo(dl.dateIso + L" · " + dl.title);
+                    }
+                    ShowToast(L"Added " + std::to_wstring(added) + L" deadline(s) to Vault");
+                } else {
+                    ShowToast(L"Indexed into Vault");
+                }
+                aiSubTab_ = 1;
+                SwitchTab(IslandTab::AI);
+            }
+            break;
+        }
+        case HitAction::AiSubTab:
+            aiSubTab_ = std::clamp(hz.payload, 0, 3);
+            if (editMode_ != 0 && aiSubTab_ != 0) ExitEditMode(false);
+            break;
+        case HitAction::AiStartEdit:
+            EnterEditMode(3);
+            break;
+        case HitAction::AiToggleVoice:
+            assistant_.ToggleVoiceAsk();
+            EnsureFastTimer();
+            break;
+        case HitAction::AiToggleDictate:
+            assistant_.ToggleDictation();
+            EnsureFastTimer();
+            break;
+        case HitAction::AiPointAsk: {
+            POINT pt{};
+            GetCursorPos(&pt);
+            assistant_.TriggerPointAndAsk(pt);
+            EnsureFastTimer();
+            break;
+        }
+        case HitAction::AiRedPen:
+            assistant_.TriggerRedPenCheck();
+            EnsureFastTimer();
+            break;
+        case HitAction::AiClearOverlay:
+            overlay_.ClearAll();
+            ShowToast(L"Cleared overlay");
+            break;
+        case HitAction::AiKeepGuide:
+            assistant_.KeepLastPointGuide();
+            break;
+        case HitAction::AiSaveRoutine:
+            assistant_.SaveLastAsRoutine();
+            break;
+        case HitAction::AiRunRoutine: {
+            auto rts = vault_.GetRoutines();
+            if (static_cast<size_t>(hz.payload) < rts.size()) {
+                assistant_.RunRoutine(rts[static_cast<size_t>(hz.payload)]);
+            }
+            break;
+        }
+        case HitAction::AiDeleteRoutine:
+            vault_.RemoveRoutine(static_cast<size_t>(hz.payload));
+            break;
+        case HitAction::AiToggleDeadline:
+            vault_.ToggleDeadlineDone(static_cast<size_t>(hz.payload));
+            break;
+        case HitAction::AiAddFolder: {
+            BROWSEINFOW bi{};
+            bi.hwndOwner = hwnd_;
+            bi.lpszTitle = L"Select Folder for FluidicIsland Vault";
+            bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+            PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+            if (pidl) {
+                wchar_t fPath[MAX_PATH]{};
+                if (SHGetPathFromIDListW(pidl, fPath)) {
+                    std::wstring fp = fPath;
+                    std::thread([this, fp]() {
+                        if (vault_.AddFolder(fp)) ShowToast(L"Folder indexed into Vault");
+                        PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+                    }).detach();
+                }
+                CoTaskMemFree(pidl);
+            }
+            break;
+        }
+        case HitAction::AiToggleFolder:
+            std::thread([this, idx = static_cast<size_t>(hz.payload)]() {
+                vault_.ToggleFolder(idx);
+                PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+            }).detach();
+            break;
+        case HitAction::AiRemoveFolder:
+            std::thread([this, idx = static_cast<size_t>(hz.payload)]() {
+                vault_.RemoveFolder(idx);
+                PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+            }).detach();
+            break;
+        case HitAction::AiAddWatchFromClip: {
+            auto clips = store_.GetClipboardHistory();
+            if (!clips.empty() && clips[0].isUrl) {
+                vault_.AddWatch(clips[0].text, L"");
+                ShowToast(L"Watching URL: " + clips[0].preview.substr(0, 22));
+            } else {
+                ShowToast(L"Copy an https:// URL first");
+            }
+            break;
+        }
+        case HitAction::AiPollWatches:
+            if (!watchPollBusy_) {
+                watchPollBusy_ = true;
+                std::thread([this]() {
+                    std::vector<std::wstring> chg;
+                    bool any = vault_.PollDueWatches(chg);
+                    watchPollBusy_ = false;
+                    if (any && !chg.empty()) ShowToast(L"Updated: " + chg[0]);
+                    else ShowToast(L"Watches checked");
+                    if (hwnd_) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+                }).detach();
+            }
+            break;
+        case HitAction::AiRemoveWatch:
+            vault_.RemoveWatch(static_cast<size_t>(hz.payload));
+            break;
+        case HitAction::AiClearWatchFlag:
+            vault_.ClearWatchFlag(static_cast<size_t>(hz.payload));
+            break;
+        case HitAction::AiRunMorning:
+            morningBannerActive_ = false;
+            assistant_.RunMorningRoutine();
+            break;
+        case HitAction::AiSkipMorning:
+            morningBannerActive_ = false;
+            vault_.MarkMorningRanToday();
+            ShowToast(L"Skipped morning brief");
+            break;
+        case HitAction::AiCycleMorningMode:
+            vault_.CycleMorningMode();
+            break;
+        case HitAction::AiToggleCoach: {
+            auto st = assistant_.GetSnapshot();
+            if (st.coach.active) assistant_.StopCoach();
+            else assistant_.StartCoach(st.coach.trackIdx, st.coach.durationMin);
+            break;
+        }
+        case HitAction::AiCycleCoachTrack: {
+            auto st = assistant_.GetSnapshot();
+            assistant_.StartCoach((st.coach.trackIdx + 1) % 4, st.coach.durationMin);
+            break;
+        }
+        case HitAction::AiCycleCoachMins: {
+            auto st = assistant_.GetSnapshot();
+            int nxt = (st.coach.durationMin == 1) ? 3 : ((st.coach.durationMin == 3) ? 5 : ((st.coach.durationMin == 5) ? 10 : 1));
+            assistant_.StartCoach(st.coach.trackIdx, nxt);
+            break;
+        }
+        case HitAction::AiPasteKey:
+            assistant_.ImportKeyFromClipboard(hwnd_);
+            break;
+        case HitAction::AiCycleProvider:
+            assistant_.CycleProvider();
+            break;
+        case HitAction::AiToggleHands: {
+            auto st = assistant_.GetSnapshot();
+            assistant_.SetHandsEnabled(!st.handsEnabled);
+            ShowToast(!st.handsEnabled ? L"Hands: ON (Ask First enabled)" : L"Hands: OFF");
+            break;
+        }
+        case HitAction::AiToggleVoiceReply: {
+            auto st = assistant_.GetSnapshot();
+            assistant_.SetVoiceReply(!st.voiceReply);
+            break;
+        }
+        case HitAction::AiAskFirstAccept:
+            assistant_.ResolveAskFirst(true);
+            EnsureFastTimer();
+            break;
+        case HitAction::AiAskFirstDecline:
+            assistant_.ResolveAskFirst(false);
+            EnsureFastTimer();
+            break;
+        case HitAction::AiRemoveGuide:
+            vault_.RemoveGuide(static_cast<size_t>(hz.payload));
+            break;
         default: break;
     }
 }
@@ -1828,6 +2126,21 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == TIMER_IDLE) {
                 if (!trayAdded_) InitTrayIcon();
                 weather_.Refresh(false);
+                auto nowT = std::chrono::steady_clock::now();
+                if (!watchPollBusy_ && (lastWatchPoll_.time_since_epoch().count() == 0 ||
+                    std::chrono::duration_cast<std::chrono::seconds>(nowT - lastWatchPoll_).count() >= 180)) {
+                    lastWatchPoll_ = nowT;
+                    watchPollBusy_ = true;
+                    std::thread([this]() {
+                        std::vector<std::wstring> chg;
+                        bool any = vault_.PollDueWatches(chg);
+                        watchPollBusy_ = false;
+                        if (any && !chg.empty()) {
+                            ShowToast(L"Page updated: " + chg[0]);
+                            if (hwnd_) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+                        }
+                    }).detach();
+                }
             }
             if (wp == TIMER_FG) {
                 bool activeNow = (store_.GetSettings().posMode == 0) && CheckBrowserDodgeActive();
@@ -1840,6 +2153,11 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (wp == TIMER_ANIM || wp == TIMER_IDLE) Tick();
+            return 0;
+
+        case WM_APP + 220:
+            EnsureFastTimer();
+            Tick();
             return 0;
 
         case WM_HOTKEY: {
@@ -1857,6 +2175,29 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 store_.UpdateSettings(s);
                 SetDesktopIconsVisible(s.showDesktopIcons);
                 ShowToast(s.showDesktopIcons ? L"Desktop Icons: ON" : L"Desktop Icons: OFF");
+                Tick();
+            } else if (wp == HOTKEY_VOICE_ASK) {
+                assistant_.ToggleVoiceAsk();
+                EnsureFastTimer();
+                Tick();
+            } else if (wp == HOTKEY_DICTATE) {
+                assistant_.ToggleDictation();
+                EnsureFastTimer();
+                Tick();
+            } else if (wp == HOTKEY_POINT_ASK) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                assistant_.TriggerPointAndAsk(pt);
+                EnsureFastTimer();
+                Tick();
+            } else if (wp == HOTKEY_RED_PEN) {
+                assistant_.TriggerRedPenCheck();
+                EnsureFastTimer();
+                Tick();
+            } else if (wp == HOTKEY_PANIC_STOP) {
+                assistant_.StopAll();
+                if (expanded_) SetExpanded(false);
+                EnsureFastTimer();
                 Tick();
             }
             return 0;
@@ -1877,7 +2218,7 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 EnsureFastTimer();
             }
             if (editMode_ != 0 && hz.action != HitAction::EditTodoStart && hz.action != HitAction::EditNoteStart &&
-                hz.action != HitAction::PasteNoteFromClip) {
+                hz.action != HitAction::PasteNoteFromClip && hz.action != HitAction::AiStartEdit) {
                 ExitEditMode(true);
             }
             if (hz.action == HitAction::VolumeBar || hz.action == HitAction::MediaSeek) {
@@ -2063,7 +2404,10 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
-            if (wp == VK_ESCAPE && expanded_) SetExpanded(false);
+            if (wp == VK_ESCAPE) {
+                if (overlay_.HasActiveVisuals()) overlay_.ClearAnnotations();
+                if (expanded_) SetExpanded(false);
+            }
             else if (wp == VK_LEFT && expanded_) {
                 int prev = static_cast<int>(activeTab_) - 1;
                 if (prev < 0) prev = static_cast<int>(IslandTab::Count) - 1;

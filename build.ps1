@@ -22,6 +22,9 @@ $sources = @(
     "$PSScriptRoot\src\sensors.cpp",
     "$PSScriptRoot\src\clipboard_shelf.cpp",
     "$PSScriptRoot\src\extras.cpp",
+    "$PSScriptRoot\src\knowledge_vault.cpp",
+    "$PSScriptRoot\src\screen_overlay.cpp",
+    "$PSScriptRoot\src\assistant_engine.cpp",
     $resObj
 )
 
@@ -30,7 +33,7 @@ $libs = @(
     '-lwindowscodecs', '-lole32', '-loleaut32', '-luuid',
     '-lruntimeobject', '-lsetupapi', '-liphlpapi', '-lshlwapi',
     '-lshell32', '-luser32', '-lgdi32', '-ladvapi32',
-    '-lwinhttp', '-lws2_32', '-ldxva2', '-lwbemuuid', '-lwinmm', '-ldwmapi',
+    '-lwinhttp', '-lws2_32', '-ldxva2', '-lwbemuuid', '-lwinmm', '-ldwmapi', '-lcrypt32',
     '-lmfplat', '-lmf', '-lmfreadwrite', '-lmfuuid', '-luiautomationcore'
 )
 

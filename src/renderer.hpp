@@ -1,5 +1,6 @@
 #pragma once
 #include "common.hpp"
+#include "assistant_engine.hpp"
 
 enum class HitAction {
     None = 0,
@@ -79,6 +80,39 @@ enum class HitAction {
     SettingDesktopIcons,
     MediaShuffle, // toggle shuffle mode
     MediaRepeat,  // toggle repeat mode
+    ShelfIngestVault, // ingest shelf doc into vault + syllabus deadlines
+    AiSubTab,     // payload: 0=Ask, 1=Vault&Map, 2=Routines&Coach, 3=Setup
+    AiStartEdit,
+    AiToggleVoice,
+    AiToggleDictate,
+    AiPointAsk,
+    AiRedPen,
+    AiClearOverlay,
+    AiKeepGuide,
+    AiSaveRoutine,
+    AiRunRoutine,    // payload: idx
+    AiDeleteRoutine, // payload: idx
+    AiToggleDeadline,// payload: idx
+    AiAddFolder,
+    AiToggleFolder,  // payload: idx
+    AiRemoveFolder,  // payload: idx
+    AiAddWatchFromClip,
+    AiPollWatches,
+    AiRemoveWatch,   // payload: idx
+    AiClearWatchFlag,// payload: idx
+    AiRunMorning,
+    AiSkipMorning,
+    AiCycleMorningMode,
+    AiToggleCoach,
+    AiCycleCoachTrack,
+    AiCycleCoachMins,
+    AiPasteKey,
+    AiCycleProvider,
+    AiToggleHands,
+    AiToggleVoiceReply,
+    AiAskFirstAccept,
+    AiAskFirstDecline,
+    AiRemoveGuide    // payload: idx
 };
 
 struct HitZone {
@@ -193,6 +227,20 @@ struct RenderModel {
     int monitorCount = 1;
     std::wstring statusToast;
     float statusToastAlpha = 0.0f;
+
+    // AI / Vault / Screen Brain state
+    int aiSubTab = 0;
+    AssistantSnapshot aiState;
+    std::vector<VaultFolder> vaultFolders;
+    std::vector<CourseDeadline> vaultDeadlines;
+    std::vector<ConstellationNode> constellation;
+    std::vector<SavedRoutine> routines;
+    std::vector<FadingGuide> guides;
+    std::vector<PageWatch> watches;
+    std::vector<DiaryEntry> diary;
+    MorningConfig morning;
+    bool morningBannerActive = false;
+    float morningCountdownSec = 0.0f;
 };
 
 class IslandRenderer {
@@ -236,6 +284,7 @@ private:
     void DrawClipboardTab(const RenderModel& m, const D2D1_RECT_F& body);
     void DrawTimersTab(const RenderModel& m, const D2D1_RECT_F& body);
     void DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body);
+    void DrawAiTab(const RenderModel& m, const D2D1_RECT_F& body);
 
     void AddHit(const D2D1_RECT_F& r, HitAction act, int payload = 0);
     bool IsHovered(const D2D1_RECT_F& r, D2D1_POINT_2F pt) const;

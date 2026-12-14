@@ -95,6 +95,12 @@ inline std::wstring JsonEscape(const std::wstring& s) {
 }
 
 inline std::wstring GetDataDir() {
+    wchar_t envBuf[MAX_PATH]{};
+    DWORD en = GetEnvironmentVariableW(L"FLUIDIC_ISLAND_DATA_DIR", envBuf, MAX_PATH);
+    if (en > 0 && en < MAX_PATH) {
+        CreateDirectoryW(envBuf, nullptr);
+        return envBuf;
+    }
     wchar_t* appData = nullptr;
     std::wstring dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &appData)) && appData) {
@@ -140,7 +146,8 @@ enum class IslandTab : int {
     Clipboard = 4,
     Timers = 5,
     Notes = 6,
-    Count = 7
+    AI = 7,
+    Count = 8
 };
 
 struct AudioOutputDevice {
