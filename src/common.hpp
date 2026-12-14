@@ -164,6 +164,7 @@ struct MediaInfo {
     double startTimeSec = 0.0;
     double positionSec = 0.0;
     double durationSec = 0.0;
+    double playbackRate = 1.0;
     std::vector<uint8_t> artBytes;
     uint64_t artVersion = 0;
     float masterVolume = 0.5f;

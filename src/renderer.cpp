@@ -176,13 +176,16 @@ void IslandRenderer::ResizeDpi(float dpiScale) {
 }
 
 void IslandRenderer::UpdateAlbumArt(const MediaInfo& media) {
-    if (!media.hasSession || !media.isMusic) {
+    if (!media.hasSession) {
         if (albumArt_ || hasArtAccent_ || cachedArtVer_ != 0) {
             albumArt_.Reset();
             hasArtAccent_ = false;
             cachedArtVer_ = 0;
         }
         return;
+    }
+    if (!media.isMusic && hasArtAccent_) {
+        hasArtAccent_ = false;
     }
     if (media.artVersion == cachedArtVer_) return;
     cachedArtVer_ = media.artVersion;
@@ -204,6 +207,7 @@ void IslandRenderer::UpdateAlbumArt(const MediaInfo& media) {
                                 WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return;
 
     dc_->CreateBitmapFromWicBitmap(conv.Get(), nullptr, albumArt_.Put());
+    if (!media.isMusic) return;
 
     ComPtr<IWICBitmapScaler> scaler;
     if (SUCCEEDED(wic_->CreateBitmapScaler(scaler.Put())) &&

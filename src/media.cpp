@@ -40,8 +40,8 @@ bool AwaitAsync(IInspectable* op, DWORD timeoutMs = 1500) {
     while (waited < timeoutMs) {
         if (FAILED(getStatus(info, &status))) break;
         if (status != 0) break;
-        Sleep(5);
-        waited += 5;
+        Sleep(2);
+        waited += 2;
     }
     info->Release();
     return status == 1;
@@ -359,8 +359,14 @@ MediaController::~MediaController() { Stop(); }
 void MediaController::Start() {
     if (workerThread_) return;
     stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    wakeEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    cmdWakeEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     workerThread_ = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
         static_cast<MediaController*>(p)->WorkerLoop();
+        return 0;
+    }, this, 0, nullptr);
+    cmdThread_ = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+        static_cast<MediaController*>(p)->CmdLoop();
         return 0;
     }, this, 0, nullptr);
     audioThread_ = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
@@ -376,6 +382,11 @@ void MediaController::Stop() {
         CloseHandle(workerThread_);
         workerThread_ = nullptr;
     }
+    if (cmdThread_) {
+        WaitForSingleObject(cmdThread_, 2000);
+        CloseHandle(cmdThread_);
+        cmdThread_ = nullptr;
+    }
     if (audioThread_) {
         WaitForSingleObject(audioThread_, 2000);
         CloseHandle(audioThread_);
@@ -384,6 +395,14 @@ void MediaController::Stop() {
     if (stopEvent_) {
         CloseHandle(stopEvent_);
         stopEvent_ = nullptr;
+    }
+    if (wakeEvent_) {
+        CloseHandle(wakeEvent_);
+        wakeEvent_ = nullptr;
+    }
+    if (cmdWakeEvent_) {
+        CloseHandle(cmdWakeEvent_);
+        cmdWakeEvent_ = nullptr;
     }
 }
 
@@ -398,61 +417,151 @@ void MediaController::GetSpectrum(std::array<float, 6>& outBands, float& outBeat
     outBeat = beatEnergy_;
 }
 
-void MediaController::SendCommand(int cmd) {
-    struct CmdArg { int cmd; };
-    auto* arg = new CmdArg{cmd};
-    QueueUserWorkItem([](LPVOID p) -> DWORD {
-        std::unique_ptr<CmdArg> a(static_cast<CmdArg*>(p));
-        RoInitialize(RO_INIT_MULTITHREADED);
-        auto mgr = AcquireGsmtcManager();
-        auto sess = GetCurrentSession(mgr.Get());
-        if (sess) {
-            size_t slot = 20; // TryTogglePlayPauseAsync = 6 + 14
-            if (a->cmd == 2) slot = 16; // TrySkipNextAsync = 6 + 10
-            if (a->cmd == 3) slot = 17; // TrySkipPreviousAsync = 6 + 11
-            ComPtr<IInspectable> op;
-            using TryFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
-            if (SUCCEEDED(VtblFn<TryFn>(sess.Get(), slot)(sess.Get(), op.Put())) && op) {
-                uint8_t ok = 0;
-                AwaitOpResult(op.Get(), &ok);
-            }
+void MediaController::EnqueueCmd(const PendingCmd& c) {
+    {
+        std::lock_guard<std::mutex> lk(cmdMu_);
+        if (c.cmd == 4 && !cmdQueue_.empty() && cmdQueue_.back().cmd == 4) {
+            cmdQueue_.back() = c;
+        } else {
+            cmdQueue_.push_back(c);
         }
-        RoUninitialize();
-        return 0;
-    }, arg, WT_EXECUTEDEFAULT);
+    }
+    if (cmdWakeEvent_) SetEvent(cmdWakeEvent_);
 }
 
-void MediaController::PlayPause() { SendCommand(1); }
-void MediaController::Next() { SendCommand(2); }
-void MediaController::Previous() { SendCommand(3); }
+void MediaController::CmdLoop() {
+    RoInitialize(RO_INIT_MULTITHREADED);
+    ComPtr<IInspectable> mgr = AcquireGsmtcManager();
+    HANDLE waits[2] = { stopEvent_, cmdWakeEvent_ };
+
+    while (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0) {
+        for (;;) {
+            if (WaitForSingleObject(stopEvent_, 0) == WAIT_OBJECT_0) break;
+            PendingCmd c;
+            {
+                std::lock_guard<std::mutex> lk(cmdMu_);
+                if (cmdQueue_.empty()) break;
+                c = cmdQueue_.front();
+                cmdQueue_.pop_front();
+            }
+
+            if (!mgr) mgr = AcquireGsmtcManager();
+            bool lostMgr = false;
+            ComPtr<IInspectable> sess = GetCurrentSession(mgr.Get(), &lostMgr);
+            if (lostMgr || !sess) {
+                mgr = AcquireGsmtcManager();
+                sess = GetCurrentSession(mgr.Get());
+            }
+            if (sess) {
+                if (c.cmd == 4) {
+                    ComPtr<IInspectable> op;
+                    using SeekFn = HRESULT(STDMETHODCALLTYPE*)(void*, int64_t, IInspectable**);
+                    if (SUCCEEDED(VtblFn<SeekFn>(sess.Get(), 24)(sess.Get(), c.seekTicks, op.Put())) && op) {
+                        uint8_t ok = 0;
+                        AwaitOpResult(op.Get(), &ok);
+                    }
+                } else if (c.cmd == 1) {
+                    using TryFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
+                    int curStatus = -1;
+                    ComPtr<IInspectable> pInfo;
+                    using GetPbFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
+                    if (SUCCEEDED(VtblFn<GetPbFn>(sess.Get(), 9)(sess.Get(), pInfo.Put())) && pInfo) {
+                        using GetStatusFn = HRESULT(STDMETHODCALLTYPE*)(void*, int*);
+                        VtblFn<GetStatusFn>(pInfo.Get(), 7)(pInfo.Get(), &curStatus);
+                    }
+                    bool currentlyPlaying = (curStatus == 4);
+                    if (curStatus < 0 || currentlyPlaying != c.targetPlay) {
+                        // Prefer explicit TryPlayAsync (slot 10) / TryPauseAsync (slot 11), fallback to TryTogglePlayPauseAsync (slot 20)
+                        size_t primarySlot = (curStatus < 0) ? 20 : (c.targetPlay ? 10 : 11);
+                        uint8_t ok = 0;
+                        ComPtr<IInspectable> op;
+                        if (SUCCEEDED(VtblFn<TryFn>(sess.Get(), primarySlot)(sess.Get(), op.Put())) && op) {
+                            AwaitOpResult(op.Get(), &ok);
+                        }
+                        if (!ok && primarySlot != 20) {
+                            ComPtr<IInspectable> op2;
+                            if (SUCCEEDED(VtblFn<TryFn>(sess.Get(), 20)(sess.Get(), op2.Put())) && op2) {
+                                AwaitOpResult(op2.Get(), &ok);
+                            }
+                        }
+                    }
+                } else {
+                    size_t slot = (c.cmd == 2) ? 16 : 17; // TrySkipNextAsync / TrySkipPreviousAsync
+                    ComPtr<IInspectable> op;
+                    using TryFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
+                    if (SUCCEEDED(VtblFn<TryFn>(sess.Get(), slot)(sess.Get(), op.Put())) && op) {
+                        uint8_t ok = 0;
+                        AwaitOpResult(op.Get(), &ok);
+                    }
+                }
+            }
+            if (wakeEvent_) SetEvent(wakeEvent_);
+        }
+    }
+
+    mgr.Reset();
+    RoUninitialize();
+}
+
+void MediaController::SendCommand(int cmd) {
+    EnqueueCmd({cmd, true, 0});
+}
+
+void MediaController::PlayPause() {
+    bool targetPlay = true;
+    bool hasSess = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        hasSess = info_.hasSession;
+        if (hasSess) {
+            targetPlay = !info_.isPlaying;
+            if (!targetPlay && info_.isPlaying && lastSnapshotMs_ > 0) {
+                double elapsedSec = static_cast<double>(GetTickCount64() - lastSnapshotMs_) / 1000.0;
+                double livePos = info_.positionSec + std::clamp(elapsedSec, 0.0, 2.0) * std::clamp(info_.playbackRate, 0.25, 4.0);
+                if (info_.durationSec > 0.0) livePos = std::min(livePos, info_.durationSec);
+                info_.positionSec = livePos;
+            }
+            info_.isPlaying = targetPlay;
+            pendingPlayTarget_ = targetPlay ? 1 : 0;
+            pendingPlayUntilMs_ = GetTickCount64() + 950;
+            optimisticPosSec_ = info_.positionSec;
+            fastPollCount_ = 4;
+        }
+    }
+    EnqueueCmd({1, hasSess ? targetPlay : true, 0});
+}
+
+void MediaController::Next() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        fastPollCount_ = 4;
+    }
+    EnqueueCmd({2, false, 0});
+}
+
+void MediaController::Previous() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        fastPollCount_ = 4;
+    }
+    EnqueueCmd({3, false, 0});
+}
 
 void MediaController::Seek(double positionSec) {
     double startSec = 0.0;
+    double clamped = std::max(0.0, positionSec);
     {
         std::lock_guard<std::mutex> lk(mu_);
         startSec = info_.startTimeSec;
-        info_.positionSec = std::max(0.0, positionSec);
+        if (info_.durationSec > 0.0) clamped = std::min(clamped, info_.durationSec);
+        info_.positionSec = clamped;
+        hasPendingSeek_ = true;
+        pendingSeekSec_ = clamped;
+        pendingSeekUntilMs_ = GetTickCount64() + 850;
+        fastPollCount_ = 4;
     }
-    int64_t ticks = static_cast<int64_t>(std::max(0.0, startSec + positionSec) * 10000000.0);
-    struct SeekArg { int64_t ticks; };
-    auto* arg = new SeekArg{ticks};
-    QueueUserWorkItem([](LPVOID p) -> DWORD {
-        std::unique_ptr<SeekArg> a(static_cast<SeekArg*>(p));
-        RoInitialize(RO_INIT_MULTITHREADED);
-        auto mgr = AcquireGsmtcManager();
-        auto sess = GetCurrentSession(mgr.Get());
-        if (sess) {
-            ComPtr<IInspectable> op;
-            using SeekFn = HRESULT(STDMETHODCALLTYPE*)(void*, int64_t, IInspectable**);
-            // slot 24 = TryChangePlaybackPositionAsync
-            if (SUCCEEDED(VtblFn<SeekFn>(sess.Get(), 24)(sess.Get(), a->ticks, op.Put())) && op) {
-                uint8_t ok = 0;
-                AwaitOpResult(op.Get(), &ok);
-            }
-        }
-        RoUninitialize();
-        return 0;
-    }, arg, WT_EXECUTEDEFAULT);
+    int64_t ticks = static_cast<int64_t>(std::max(0.0, startSec + clamped) * 10000000.0);
+    EnqueueCmd({4, false, ticks});
 }
 
 void MediaController::SetMasterVolume(float level01) {
@@ -543,8 +652,10 @@ void MediaController::WorkerLoop() {
     std::vector<AudioOutputDevice> cachedOutputs;
     std::wstring cachedOutId, cachedOutName;
     int pollCount = 0;
+    bool lastWasPlaying = false;
+    HANDLE waits[2] = { stopEvent_, wakeEvent_ };
 
-    while (WaitForSingleObject(stopEvent_, 700) == WAIT_TIMEOUT) {
+    for (;;) {
         if (!mgr) mgr = AcquireGsmtcManager();
         MediaInfo next;
 
@@ -579,6 +690,7 @@ void MediaController::WorkerLoop() {
             if (SUCCEEDED(VtblFn<GetStrFn>(sess.Get(), 6)(sess.Get(), &appHs)))
                 next.appId = HStringToWide(appHs);
 
+            double playbackRate = 1.0;
             ComPtr<IInspectable> pInfo;
             using GetPbFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
             if (SUCCEEDED(VtblFn<GetPbFn>(sess.Get(), 9)(sess.Get(), pInfo.Put())) && pInfo) {
@@ -586,18 +698,47 @@ void MediaController::WorkerLoop() {
                 using GetStatusFn = HRESULT(STDMETHODCALLTYPE*)(void*, int*);
                 if (SUCCEEDED(VtblFn<GetStatusFn>(pInfo.Get(), 7)(pInfo.Get(), &pbStatus)))
                     next.isPlaying = (pbStatus == 4);
+
+                ComPtr<IInspectable> rateRef;
+                using GetRefFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
+                if (SUCCEEDED(VtblFn<GetRefFn>(pInfo.Get(), 10)(pInfo.Get(), rateRef.Put())) && rateRef) {
+                    using GetRateValFn = HRESULT(STDMETHODCALLTYPE*)(void*, double*);
+                    double r = 1.0;
+                    if (SUCCEEDED(VtblFn<GetRateValFn>(rateRef.Get(), 6)(rateRef.Get(), &r)) && r > 0.05 && r <= 8.0) {
+                        playbackRate = r;
+                    }
+                }
             }
+            next.playbackRate = playbackRate;
 
             ComPtr<IInspectable> tl;
             if (SUCCEEDED(VtblFn<GetPbFn>(sess.Get(), 8)(sess.Get(), tl.Put())) && tl) {
                 using GetTimeFn = HRESULT(STDMETHODCALLTYPE*)(void*, int64_t*);
-                int64_t startTicks = 0, endTicks = 0, posTicks = 0;
+                int64_t startTicks = 0, endTicks = 0, posTicks = 0, lastUpdTicks = 0;
                 if (SUCCEEDED(VtblFn<GetTimeFn>(tl.Get(), 6)(tl.Get(), &startTicks)))
                     next.startTimeSec = std::max(0.0, startTicks / 10000000.0);
                 if (SUCCEEDED(VtblFn<GetTimeFn>(tl.Get(), 7)(tl.Get(), &endTicks)))
                     next.durationSec = std::max(0.0, (endTicks - startTicks) / 10000000.0);
-                if (SUCCEEDED(VtblFn<GetTimeFn>(tl.Get(), 10)(tl.Get(), &posTicks)))
-                    next.positionSec = std::max(0.0, (posTicks - startTicks) / 10000000.0);
+                if (SUCCEEDED(VtblFn<GetTimeFn>(tl.Get(), 10)(tl.Get(), &posTicks))) {
+                    double posSec = std::max(0.0, (posTicks - startTicks) / 10000000.0);
+                    // Extrapolate live playhead from Position + (NowUtc - LastUpdatedTime) when playing
+                    // so Chromium/Brave sessions that only emit sparse timeline updates stay synced.
+                    if (next.isPlaying &&
+                        SUCCEEDED(VtblFn<GetTimeFn>(tl.Get(), 11)(tl.Get(), &lastUpdTicks)) &&
+                        lastUpdTicks > 0) {
+                        FILETIME ftNow{};
+                        GetSystemTimeAsFileTime(&ftNow);
+                        ULARGE_INTEGER uiNow{};
+                        uiNow.LowPart = ftNow.dwLowDateTime;
+                        uiNow.HighPart = ftNow.dwHighDateTime;
+                        int64_t elapsedTicks = static_cast<int64_t>(uiNow.QuadPart) - lastUpdTicks;
+                        if (elapsedTicks > 0 && elapsedTicks < 86400LL * 10000000LL) {
+                            posSec += (elapsedTicks / 10000000.0) * playbackRate;
+                        }
+                    }
+                    if (next.durationSec > 0.0) posSec = std::clamp(posSec, 0.0, next.durationSec);
+                    next.positionSec = posSec;
+                }
             }
 
             ComPtr<IInspectable> propsOp;
@@ -627,30 +768,24 @@ void MediaController::WorkerLoop() {
                         cachedArt.clear();
                         artVersion++;
                     }
-                    if (next.isMusic) {
-                        if (cachedArt.empty() && artRetries < 6) {
-                            artRetries++;
-                            ComPtr<IInspectable> thumb;
-                            using GetThumbFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
-                            if (SUCCEEDED(VtblFn<GetThumbFn>(props.Get(), 15)(props.Get(), thumb.Put())) && thumb) {
-                                cachedArt = ReadThumbnailBytes(thumb.Get());
-                                if (!cachedArt.empty()) artVersion++;
-                            }
+                    if (cachedArt.empty() && artRetries < 12) {
+                        artRetries++;
+                        ComPtr<IInspectable> thumb;
+                        using GetThumbFn = HRESULT(STDMETHODCALLTYPE*)(void*, IInspectable**);
+                        if (SUCCEEDED(VtblFn<GetThumbFn>(props.Get(), 15)(props.Get(), thumb.Put())) && thumb) {
+                            cachedArt = ReadThumbnailBytes(thumb.Get());
+                            if (!cachedArt.empty()) artVersion++;
                         }
-                    } else if (!cachedArt.empty()) {
-                        cachedArt.clear();
-                        artVersion++;
                     }
                     next.artBytes = cachedArt;
                     next.artVersion = artVersion;
-                    // Extract dual palette from cover art for theme blending
-                    if (!cachedArt.empty()) {
+                    // Extract dual palette from cover art for music theme blending only (video/browser keeps wallpaper theme)
+                    if (!cachedArt.empty() && next.isMusic) {
                         D2D1_COLOR_F songPrim, songSec;
                         if (ExtractDualPaletteFromWic(cachedArt.data(), cachedArt.size(), songPrim, songSec)) {
                             next.songColorsAvailable = true;
                             next.songPrimary = songPrim;
                             next.songSecondary = songSec;
-                            // Also use song primary as the video accent fallback
                             next.videoAccentColor = songPrim;
                             next.videoAccentAvailable = true;
                         }
@@ -687,10 +822,41 @@ void MediaController::WorkerLoop() {
             }
         }
 
+        int remFast = 0;
         {
             std::lock_guard<std::mutex> lk(mu_);
+            uint64_t nowMs = GetTickCount64();
+            if (pendingPlayTarget_ != -1) {
+                if (next.isPlaying == (pendingPlayTarget_ == 1)) {
+                    pendingPlayTarget_ = -1;
+                    pendingPlayUntilMs_ = 0;
+                } else if (nowMs < pendingPlayUntilMs_) {
+                    next.isPlaying = (pendingPlayTarget_ == 1);
+                    if (!next.isPlaying) next.positionSec = optimisticPosSec_;
+                } else {
+                    pendingPlayTarget_ = -1;
+                    pendingPlayUntilMs_ = 0;
+                }
+            }
+            if (hasPendingSeek_) {
+                if (nowMs < pendingSeekUntilMs_ && std::fabs(next.positionSec - pendingSeekSec_) > 0.75) {
+                    next.positionSec = pendingSeekSec_;
+                } else {
+                    hasPendingSeek_ = false;
+                    pendingSeekUntilMs_ = 0;
+                }
+            }
+            if (fastPollCount_ > 0) {
+                fastPollCount_--;
+                remFast = fastPollCount_;
+            }
+            lastWasPlaying = next.isPlaying;
+            lastSnapshotMs_ = nowMs;
             info_ = std::move(next);
         }
+
+        DWORD waitMs = (remFast > 0) ? 90 : (lastWasPlaying ? 350 : 650);
+        if (WaitForMultipleObjects(2, waits, FALSE, waitMs) == WAIT_OBJECT_0) break;
     }
 
     mgr.Reset();

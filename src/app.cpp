@@ -743,14 +743,14 @@ void PulseIslandApp::Tick() {
     auto s = store_.GetSettings();
     auto weatherSnap = weather_.GetSnapshot();
 
-    // Smooth 120fps playhead extrapolation between 700ms SMTC snapshots
+    // Smooth 120fps playhead extrapolation between SMTC snapshots
     std::wstring trackKey = media.title + L"|" + media.artist + L"|" + media.appId;
-    if (trackKey != lastTrackKey_ || std::fabs(media.positionSec - smoothPosSec_) > 1.35) {
+    if (trackKey != lastTrackKey_ || std::fabs(media.positionSec - smoothPosSec_) > 0.75) {
         lastTrackKey_ = trackKey;
         smoothPosSec_ = media.positionSec;
         lastRawPosSec_ = media.positionSec;
     } else if (media.hasSession && media.isPlaying) {
-        smoothPosSec_ += dt;
+        smoothPosSec_ += dt * std::clamp(media.playbackRate, 0.25, 4.0);
         if (std::fabs(media.positionSec - lastRawPosSec_) > 0.05) {
             lastRawPosSec_ = media.positionSec;
             smoothPosSec_ += (media.positionSec - smoothPosSec_) * 0.25;
