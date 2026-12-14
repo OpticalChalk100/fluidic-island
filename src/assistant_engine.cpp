@@ -920,39 +920,9 @@ void ResolveAndOpenYoutubeVideoAsync(std::wstring query, std::wstring browserExe
     }).detach();
 }
 
-void PlayInSpotifyAsync(std::wstring query, bool autoPlay) {
-    std::thread([query = std::move(query), autoPlay]() {
-        std::wstring encoded = UrlEncodeW(query);
-        LaunchTargetToFront(L"spotify:search:" + encoded, L"spotify");
-        if (!autoPlay) return;
-
-        // Wait briefly for Spotify desktop UI to navigate to search results & find matching playable row/button
-        HWND spHwnd = nullptr;
-        for (int i = 0; i < 18; ++i) {
-            Sleep(120);
-            spHwnd = FindTopmostExternalWindow(L"spotify");
-            if (!spHwnd) continue;
-            if (i < 6) continue; // give Spotify UI ~720ms to populate results
-
-            POINT pt{};
-            bool hit = ScreenOverlay::FindElementPointByName(spHwnd, L"Play " + query, pt) ||
-                       ScreenOverlay::FindElementPointByName(spHwnd, query, pt) ||
-                       ScreenOverlay::FindElementPointByName(spHwnd, L"Play", pt);
-            if (hit && (pt.x != 0 || pt.y != 0)) {
-                ForceBringToFront(spHwnd);
-                Sleep(40);
-                SetCursorPos(pt.x, pt.y);
-                Sleep(30);
-                INPUT ins[2]{};
-                ins[0].type = INPUT_MOUSE; ins[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-                ins[1].type = INPUT_MOUSE; ins[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-                SendInput(2, ins, sizeof(INPUT));
-                Sleep(45);
-                SendInput(2, ins, sizeof(INPUT));
-                return;
-            }
-        }
-    }).detach();
+void PlayInSpotifyAsync(std::wstring query, bool /*autoPlay*/) {
+    std::wstring encoded = UrlEncodeW(query);
+    LaunchTargetToFront(L"spotify:search:" + encoded, L"spotify");
 }
 
 std::wstring GetEndpointFriendlyName(IMMDevice* dev) {
@@ -2368,33 +2338,20 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
         if (isCoach) {
             sysPrompt = L"You are Nūs-style speaking coach inside FluidicIsland. Reply concisely in format:\nSTRENGTH|<one exact thing the speaker did well>\nTIP|<one practical suggestion for next try>\n<short conversational prompt>";
         } else if (handsOn) {
-            sysPrompt = L"You are FluidicIsland desktop agent seeing the user's live Windows screen + [Clickable/Editable Screen Controls]. "
-                        L"NEVER say you cannot see the screen or control apps/browsers, and NEVER claim 'Clicking...'/'Opening...' without emitting ACTION lines! "
-                        L"If the user wants ANY action performed on screen or any app, write 1 short status sentence AND MUST append raw ACTION lines (no backticks/bullets):\n"
-                        L"ACTION|findclick|<exact visible control name from screen/controls>\n"
-                        L"ACTION|click|<x>,<y>|<control name>   (exact coords from [Controls], OR normalized 0.0-1.0 ratios inside window)\n"
-                        L"ACTION|doubleclick|<x>,<y>|<control name>\n"
-                        L"ACTION|type|<text>|<optional x,y OR control name to click first>\n"
-                        L"ACTION|key|<enter|tab|esc|space|up|down|left|right|ctrl+t|ctrl+w|ctrl+k|ctrl+e|ctrl+l|ctrl+a|ctrl+c|ctrl+v|alt+left|f5>\n"
-                        L"ACTION|scroll|<down|up>|<notches>\n"
+            sysPrompt = L"You are FluidicIsland assistant seeing the user's active screen + Vault context. "
+                        L"Reply concisely in 1-2 short sentences. For basic app, website, or shortcut opens, optionally append ONLY simple reliable actions:\n"
                         L"ACTION|open|<app.exe or https url or uri>|<optional url or arg>\n"
-                        L"ACTION|wait|<ms>";
+                        L"ACTION|key|<enter|tab|esc|ctrl+t|ctrl+w|ctrl+tab|f5>\n"
+                        L"If a task needs multi-step in-app UI clicking/automation that isn't supported, honestly say so concisely instead of pretending.";
         } else {
             sysPrompt = L"You are FluidicIsland AI, a crisp local-first Windows assistant seeing the user's live screen. Use screen/Vault context when relevant. Reply concisely in 2-3 crisp sentences.";
         }
 
         std::wstring userPrompt = clean;
-        if (!scr.windowTitle.empty() || !scr.controlsSummary.empty() || scr.blockedPassword) {
+        if (!scr.windowTitle.empty() || scr.blockedPassword) {
             userPrompt += L"\n\n[Active Screen]";
-            if (!scr.windowTitle.empty()) {
-                userPrompt += L"\nWindow: " + scr.windowTitle + L" (bounds " +
-                              std::to_wstring(scr.rectPx.left) + L"," + std::to_wstring(scr.rectPx.top) + L" to " +
-                              std::to_wstring(scr.rectPx.right) + L"," + std::to_wstring(scr.rectPx.bottom) + L")";
-            }
+            if (!scr.windowTitle.empty()) userPrompt += L"\nWindow: " + scr.windowTitle;
             if (scr.blockedPassword) userPrompt += L"\n[Screen image redacted: password field active]";
-            if (!scr.controlsSummary.empty()) {
-                userPrompt += L"\n[Clickable/Editable Screen Controls (name | type | screen x,y)]\n" + scr.controlsSummary;
-            }
         }
         if (!vaultCtx.empty()) userPrompt += L"\n\n[Local Vault Context]\n" + vaultCtx;
 
@@ -2402,95 +2359,43 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
         std::wstring answer;
         bool ok = CallAiTextOrVision(sysPrompt, userPrompt, imgPtr, imgPtr ? "image/jpeg" : nullptr, nullptr, nullptr, answer);
 
-        auto parseActions = [&](const std::wstring& rawText, std::vector<HandsStep>& outSteps, std::wstring& outDisp) {
-            outSteps.clear();
-            outDisp.clear();
-            std::wstringstream ss(rawText);
-            std::wstring line;
-            while (std::getline(ss, line)) {
-                std::wstring tl = TrimW(line);
-                while (!tl.empty() && (tl.front() == L'`' || tl.front() == L'-' || tl.front() == L'*' || tl.front() == L' ')) tl.erase(tl.begin());
-                while (!tl.empty() && (tl.back() == L'`' || tl.back() == L' ')) tl.pop_back();
-                if (handsOn && tl.rfind(L"ACTION|", 0) == 0) {
-                    std::vector<std::wstring> f;
-                    size_t p = 0;
-                    while (p <= tl.size()) {
-                        size_t q = tl.find(L'|', p);
-                        if (q == std::wstring::npos) { f.push_back(tl.substr(p)); break; }
-                        f.push_back(tl.substr(p, q - p));
-                        p = q + 1;
-                    }
-                    if (f.size() >= 3) {
-                        HandsStep hs;
-                        hs.kind = ToLowerW(f[1]);
-                        hs.arg1 = TrimW(f[2]);
-                        if (f.size() >= 4) hs.arg2 = TrimW(f[3]);
-                        if ((hs.kind == L"click" || hs.kind == L"doubleclick" || hs.kind == L"rightclick") &&
-                            hs.arg1.find(L',') == std::wstring::npos && f.size() >= 4) {
-                            double dx = _wtof(hs.arg1.c_str()), dy = _wtof(hs.arg2.c_str());
-                            if (dx > 0.0 && dx <= 1.0 && dy > 0.0 && dy <= 1.0 && (scr.rectPx.right > scr.rectPx.left)) {
-                                hs.xPx = scr.rectPx.left + static_cast<int>(dx * (scr.rectPx.right - scr.rectPx.left));
-                                hs.yPx = scr.rectPx.top  + static_cast<int>(dy * (scr.rectPx.bottom - scr.rectPx.top));
-                            } else {
-                                int x = _wtoi(hs.arg1.c_str()), y = _wtoi(hs.arg2.c_str());
-                                if (x != 0 || y != 0) { hs.xPx = x; hs.yPx = y; }
-                            }
-                            hs.arg2 = (f.size() >= 5) ? TrimW(f[4]) : L"";
-                        } else if ((hs.kind == L"click" || hs.kind == L"doubleclick" || hs.kind == L"rightclick") &&
-                                   hs.arg1.find(L',') != std::wstring::npos) {
-                            size_t c = hs.arg1.find(L',');
-                            double dx = _wtof(hs.arg1.substr(0, c).c_str()), dy = _wtof(hs.arg1.substr(c + 1).c_str());
-                            if (dx > 0.0 && dx <= 1.0 && dy > 0.0 && dy <= 1.0 && (scr.rectPx.right > scr.rectPx.left)) {
-                                hs.xPx = scr.rectPx.left + static_cast<int>(dx * (scr.rectPx.right - scr.rectPx.left));
-                                hs.yPx = scr.rectPx.top  + static_cast<int>(dy * (scr.rectPx.bottom - scr.rectPx.top));
-                            }
-                        }
-                        outSteps.push_back(std::move(hs));
-                    }
-                } else if (!tl.empty()) {
-                    if (!outDisp.empty()) outDisp += L"\n";
-                    outDisp += tl;
-                }
-            }
-        };
-
         std::vector<HandsStep> steps;
         std::wstring displayReply;
-        parseActions(answer, steps, displayReply);
-
-        // Anti-hallucination guard: if AI promised to click/open/select or user issued an imperative command without emitting ACTION lines, force 1 fast retry
-        std::wstring lowClean = ToLowerW(clean);
-        std::wstring lowDisp  = ToLowerW(displayReply);
-        bool userImperative = false;
-        for (const wchar_t* iv : {L"open ", L"click ", L"play ", L"search ", L"select ", L"scroll ", L"press ", L"type ", L"close ", L"complete ", L"find ", L"switch "}) {
-            if (lowClean.find(iv) != std::wstring::npos) { userImperative = true; break; }
-        }
-        bool promisedAction = (lowDisp.find(L"clicking") != std::wstring::npos || lowDisp.find(L"opening") != std::wstring::npos ||
-                               lowDisp.find(L"selecting") != std::wstring::npos || lowDisp.find(L"i'll ") != std::wstring::npos ||
-                               lowDisp.find(L"let me ") != std::wstring::npos || lowDisp.find(L"cannot ") != std::wstring::npos);
-        if (ok && handsOn && !isCoach && steps.empty() && (userImperative || promisedAction)) {
-            std::wstring retryAnswer;
-            std::wstring retrySys = L"Convert the user's request into ONLY executable raw ACTION|... lines (no prose, no backticks) using [Clickable/Editable Screen Controls] or app shortcuts:\n"
-                                    L"ACTION|findclick|<visible control name>\n"
-                                    L"ACTION|click|<x>,<y>|<label>\n"
-                                    L"ACTION|type|<text>|<optional control name or x,y>\n"
-                                    L"ACTION|key|<enter|tab|ctrl+k|ctrl+e|ctrl+f|ctrl+a|ctrl+v|down|up|esc>\n"
-                                    L"ACTION|scroll|<down|up>|<3>\n"
-                                    L"ACTION|open|<app.exe or https url or uri>|<optional arg>";
-            if (CallAiTextOrVision(retrySys, userPrompt, nullptr, nullptr, nullptr, nullptr, retryAnswer)) {
-                std::vector<HandsStep> rSteps;
-                std::wstring rDisp;
-                parseActions(retryAnswer, rSteps, rDisp);
-                if (!rSteps.empty()) {
-                    steps = std::move(rSteps);
-                    if (displayReply.empty() || promisedAction) displayReply = L"Running " + std::to_wstring(steps.size()) + L" screen action(s)...";
+        std::wstringstream ss(answer);
+        std::wstring line;
+        while (std::getline(ss, line)) {
+            std::wstring tl = TrimW(line);
+            while (!tl.empty() && (tl.front() == L'`' || tl.front() == L'-' || tl.front() == L'*' || tl.front() == L' ')) tl.erase(tl.begin());
+            while (!tl.empty() && (tl.back() == L'`' || tl.back() == L' ')) tl.pop_back();
+            if (handsOn && tl.rfind(L"ACTION|", 0) == 0) {
+                std::vector<std::wstring> f;
+                size_t p = 0;
+                while (p <= tl.size()) {
+                    size_t q = tl.find(L'|', p);
+                    if (q == std::wstring::npos) { f.push_back(tl.substr(p)); break; }
+                    f.push_back(tl.substr(p, q - p));
+                    p = q + 1;
                 }
+                if (f.size() >= 3) {
+                    std::wstring kind = ToLowerW(f[1]);
+                    if (kind == L"open" || kind == L"key" || kind == L"wait") {
+                        HandsStep hs;
+                        hs.kind = kind;
+                        hs.arg1 = TrimW(f[2]);
+                        if (f.size() >= 4) hs.arg2 = TrimW(f[3]);
+                        steps.push_back(std::move(hs));
+                    }
+                }
+            } else if (!tl.empty()) {
+                if (!displayReply.empty()) displayReply += L"\n";
+                displayReply += tl;
             }
         }
         if (displayReply.empty()) {
-            displayReply = steps.empty() ? answer : (L"Running " + std::to_wstring(steps.size()) + L" screen action(s)...");
+            displayReply = steps.empty() ? answer : (L"Opened " + steps[0].arg1);
         }
 
+        std::wstring lowDisp = ToLowerW(displayReply);
         {
             std::lock_guard<std::mutex> lk(mu_);
             lastReply_ = displayReply;
@@ -2511,9 +2416,8 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
             std::lock_guard<std::mutex> lk(mu_);
             RunHandsPlanLocked(std::move(steps), 0);
         } else {
-            bool looksRefusalOrNoAction = (!ok) || (userImperative && steps.empty()) ||
-                                          (lowDisp.find(L"cannot ") != std::wstring::npos || lowDisp.find(L"can't ") != std::wstring::npos);
-            PlayOutcomeChimeAsync(looksRefusalOrNoAction);
+            bool looksRefusal = (!ok) || (lowDisp.find(L"cannot ") != std::wstring::npos || lowDisp.find(L"can't ") != std::wstring::npos || lowDisp.find(L"not supported") != std::wstring::npos);
+            PlayOutcomeChimeAsync(looksRefusal);
             if (ok && voiceReply_) SpeakTextAsync(displayReply);
         }
         NotifyChanged();

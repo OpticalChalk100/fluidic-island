@@ -6,7 +6,7 @@
 
 **Ultra-lightweight pure-native C++20 Dynamic Island for Windows 10 / 11**
 
-Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET overhead (`~1.29 MB` single `.exe`).
+Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET overhead (`~1.74 MB` single `.exe`).
 
 [![Windows CI](https://github.com/OpticalChalk100/fluidic-island/actions/workflows/build.yml/badge.svg)](https://github.com/OpticalChalk100/fluidic-island/actions/workflows/build.yml)
 [![Latest Release](https://img.shields.io/github/v/release/OpticalChalk100/fluidic-island?label=Release&color=E6B441)](https://github.com/OpticalChalk100/fluidic-island/releases/latest)
@@ -31,14 +31,18 @@ Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET 
 </div>
 
 - **Collapsed Notch / Pill:** Live clock, playing track with album art thumbnail + 6-band beat equalizer, active timer readout, CPU/Battery indicator, and scroll wheel volume adjustment with OSD toast.
-- **7 Built-in Interactive Pages** (`Ctrl+Alt+Space` or click pill):
+- **8 Built-in Interactive Pages** (`Ctrl+Alt+Space`, `Alt+\``, or click pill):
   1. **Now:** Clock, weather, quick actions, and live controls.
   2. **Media:** Windows SMTC integration (Spotify, Brave/Chrome/Edge, VLC, Apple Music, etc.) with album art, scrubbable seek bar, transport controls, lyrics lookup, and audio output device switcher.
   3. **System:** Live CPU & Network sparklines, RAM gauge, laptop & Bluetooth device batteries, local dev port monitor, and network ping.
   4. **Shelf:** Drag-and-drop file tray & clipboard image stash, PNG/JPG converter, PDF export, Explorer context menu integration, and token-authenticated QR local phone file drop.
   5. **Clip:** Automatic 20-entry clipboard history with one-click copy, URL launch, and quick translate.
   6. **Timers:** Countdown presets, stopwatch mode, and `+1/-1 min` live controls.
-  7. **Notes & Settings:** Persistent to-dos, quick scratchpad, 11 themes (`Liquid Glass` through `Nature`), docked notch vs floating pill, fullscreen rules, and multi-monitor positioning.
+  7. **Notes & Settings:** Persistent to-dos, quick scratchpad, themes (`Liquid Glass` through `Nature`), docked notch vs floating pill, fullscreen rules, and multi-monitor positioning.
+  8. **AI (Voice + Basic PC Control + Screen Q&A):**
+     - **Offline Push-to-Talk & Dictation:** Built-in WASAPI capture + local `whisper.cpp` (`b4938`) voice recognition (`Ctrl+Alt` hold for commands, `Ctrl+Win` or `Alt+X` to dictate into text fields). Automatically prioritizes your laptop's built-in mic array when Bluetooth earbuds are active so music stays in crisp stereo.
+     - **Zero-Key Basic PC Tasks:** Instant local reflexes (< 5 ms, no API key needed) for opening/closing/focusing any installed or Store app, Windows Settings pages (`Installed Apps`, `Bluetooth`, `Wi-Fi`, `Display`, `Battery`, `Updates`, etc.), Explorer folders (`Downloads`, `Documents`, `Screenshots`, etc.), browser tab shortcuts (`close/new/reopen/next/prev tab`, `refresh`, `back/forward`), volume/brightness/media controls, YouTube search/open & Spotify search (`in Brave`, `in Spotify`), and subtle success/error sound chimes instead of spoken TTS.
+     - **BYO Cloud AI & Screen Helpers:** DPAPI-encrypted API key support for **Groq** (`qwen/qwen3.8-27b` / `openai/gpt-oss-20b`), **Google Gemini** (`gemini-2.5-flash-lite`), **OpenAI**, **Anthropic**, or local **Ollama** for screen-aware Q&A, **Point Lasso** (`Alt+Q`), **Red Pen** (`Ctrl+Alt+K`), local document **Vault**, and daily prompt diary.
 
 ---
 
@@ -70,7 +74,12 @@ Direct2D + DirectWrite + Win32 with zero Chromium, zero WebView2, and zero .NET 
 
 | Action | Control |
 |---|---|
-| Expand / Collapse Island | `Ctrl+Alt+Space` or click pill |
+| Expand / Collapse Island | `Ctrl+Alt+Space`, `Alt+\``, or click pill |
+| Push-to-Talk Voice Command | Hold `Ctrl+Alt` (release to run) |
+| Dictate into Active Text Box | Hold `Ctrl+Win` (or `Alt+X`) |
+| Point & Ask Screen Lasso | `Alt+Q` (`Ctrl+Alt+P`) |
+| Red Pen Screen Check | `Ctrl+Alt+K` |
+| Emergency Stop | `Ctrl+Shift+Space` |
 | Toggle Microphone Mute | `Ctrl+Alt+M` |
 | Toggle Desktop Icons | `Ctrl+Alt+I` |
 | Adjust System Volume | Scroll wheel over collapsed pill |
