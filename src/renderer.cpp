@@ -3014,10 +3014,10 @@ void IslandRenderer::DrawAiTab(const RenderModel& m, const D2D1_RECT_F& body) {
     AddHit(vB, HitAction::AiToggleVoiceReply, 0);
 
     DrawTextStr(
-        L"Native FluidicIsland Hotkeys (zero conflict with Brave/VS Code):\n"
-        L"• Ctrl+Alt+Space : Expand / Collapse Island     • Ctrl+Alt+V : Voice Ask / Send Mic\n"
-        L"• Ctrl+Alt+D : Dictate straight into active box • Ctrl+Alt+P : Point & Lasso at cursor\n"
-        L"• Ctrl+Alt+K : Red Pen Check My Work            • Ctrl+Shift+Space : Panic Stop & Clear\n"
+        L"One-Hand FluidicIsland Hotkeys (Windows hides Fn in hardware):\n"
+        L"• Hold Ctrl+Alt : Push-to-Talk Voice Ask (release to send!)  • Alt+` : Expand Island\n"
+        L"• Alt+X : Dictate straight into active box                    • Alt+Q : Point & Lasso\n"
+        L"• Ctrl+Alt+K : Red Pen Check My Work                          • Ctrl+Shift+Space : Panic Stop\n"
         L"• Drag any PDF / .docx / .md onto Shelf -> click Vault+ to extract course deadlines!",
         fmtSmall_, {card.left + 14, card.top + 74, card.right - 14, card.bottom - 10}, pal.textSecondary);
 }

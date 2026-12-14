@@ -68,20 +68,20 @@ bool SapiTranscribeWavOffline(const std::vector<uint8_t>& wavBytes, std::wstring
 
         if (SUCCEEDED(CoCreateInstance(kClsidInprocReco, nullptr, CLSCTX_ALL, kIidISpRecognizer, reinterpret_cast<void**>(rec.Put()))) && rec &&
             SUCCEEDED(CoCreateInstance(kClsidSpStream, nullptr, CLSCTX_ALL, kIidISpStream, reinterpret_cast<void**>(stm.Put()))) && stm &&
-            SUCCEEDED(stm->BindToFile(tmpWav, SPFM_OPEN_READONLY, &kSpdfIdWaveFormatEx, &wfx, 0)) &&
+            SUCCEEDED(stm->BindToFile(tmpWav, SPFM_OPEN_READONLY, nullptr, nullptr, 0)) &&
             SUCCEEDED(rec->SetInput(stm.Get(), TRUE)) &&
             SUCCEEDED(rec->CreateRecoContext(ctx.Put())) && ctx &&
-            SUCCEEDED(ctx->SetInterest(SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM),
-                                       SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM))) &&
+            SUCCEEDED(ctx->SetInterest(SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_HYPOTHESIS) | SPFEI(SPEI_END_SR_STREAM),
+                                       SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_HYPOTHESIS) | SPFEI(SPEI_END_SR_STREAM))) &&
             SUCCEEDED(ctx->CreateGrammar(1, gram.Put())) && gram &&
             SUCCEEDED(gram->LoadDictation(nullptr, SPLO_STATIC)) &&
             SUCCEEDED(gram->SetDictationState(SPRS_ACTIVE))) {
 
-            std::wstring combined;
+            std::wstring combined, lastHyp;
             DWORD startMs = GetTickCount();
             bool done = false;
             while (!done && (GetTickCount() - startMs) < 6000) {
-                ctx->WaitForNotifyEvent(1500);
+                ctx->WaitForNotifyEvent(800);
                 SPEVENT ev{};
                 ULONG fetched = 0;
                 while (ctx->GetEvents(1, &ev, &fetched) == S_OK && fetched > 0) {
@@ -93,6 +93,13 @@ bool SapiTranscribeWavOffline(const std::vector<uint8_t>& wavBytes, std::wstring
                             combined += txt;
                             CoTaskMemFree(txt);
                         }
+                    } else if (ev.eEventId == SPEI_HYPOTHESIS && ev.lParam) {
+                        ISpRecoResult* res = reinterpret_cast<ISpRecoResult*>(ev.lParam);
+                        LPWSTR txt = nullptr;
+                        if (SUCCEEDED(res->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &txt, nullptr)) && txt) {
+                            lastHyp = txt;
+                            CoTaskMemFree(txt);
+                        }
                     } else if (ev.eEventId == SPEI_END_SR_STREAM) {
                         done = true;
                     }
@@ -102,6 +109,7 @@ bool SapiTranscribeWavOffline(const std::vector<uint8_t>& wavBytes, std::wstring
                     }
                 }
             }
+            if (combined.empty() && !lastHyp.empty()) combined = lastHyp;
             outText = TrimW(combined);
             ok = !outText.empty();
             gram->SetDictationState(SPRS_INACTIVE);
@@ -724,29 +732,34 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
     return false;
 }
 
-// --- WaveIn Audio Capture (16kHz Mono PCM) ---
-void CALLBACK AssistantEngine::WaveInProc(HWAVEIN hwi, UINT uMsg, DWORD_PTR dwInst, DWORD_PTR dwParam1, DWORD_PTR) {
-    auto* self = reinterpret_cast<AssistantEngine*>(dwInst);
-    if (!self || uMsg != WIM_DATA || self->shuttingDown_) return;
-    auto* hdr = reinterpret_cast<WAVEHDR*>(dwParam1);
-    if (!hdr) return;
-
-    bool keepRecording = false;
-    {
-        std::lock_guard<std::mutex> lk(self->audioMu_);
-        keepRecording = self->capturing_;
-        if (hdr->dwBytesRecorded > 0) {
-            const int16_t* s = reinterpret_cast<const int16_t*>(hdr->lpData);
-            size_t count = hdr->dwBytesRecorded / sizeof(int16_t);
-            self->pcmSamples_.insert(self->pcmSamples_.end(), s, s + count);
-            double sumSq = 0.0;
-            for (size_t i = 0; i < count; ++i) sumSq += static_cast<double>(s[i]) * s[i];
-            float rms = static_cast<float>(std::sqrt(sumSq / std::max<size_t>(1, count)) / 12000.0);
-            self->voiceLevel_ = std::clamp(rms, 0.0f, 1.0f);
+// --- WaveIn Audio Capture (16kHz Mono PCM via CALLBACK_EVENT, zero callback deadlock) ---
+void AssistantEngine::WaveCaptureLoop(HANDLE ev, HWAVEIN hwi) {
+    while (!shuttingDown_) {
+        WaitForSingleObject(ev, 80);
+        bool keep = false;
+        {
+            std::lock_guard<std::mutex> lk(audioMu_);
+            keep = capturing_;
+            for (int i = 0; i < 4; ++i) {
+                if (waveHeaders_[i].size() < sizeof(WAVEHDR)) continue;
+                auto* hdr = reinterpret_cast<WAVEHDR*>(waveHeaders_[i].data());
+                if (!(hdr->dwFlags & WHDR_DONE)) continue;
+                if (hdr->dwBytesRecorded > 0) {
+                    const int16_t* s = reinterpret_cast<const int16_t*>(hdr->lpData);
+                    size_t count = hdr->dwBytesRecorded / sizeof(int16_t);
+                    pcmSamples_.insert(pcmSamples_.end(), s, s + count);
+                    double sumSq = 0.0;
+                    for (size_t j = 0; j < count; ++j) sumSq += static_cast<double>(s[j]) * s[j];
+                    float rms = static_cast<float>(std::sqrt(sumSq / std::max<size_t>(1, count)) / 2400.0);
+                    voiceLevel_ = std::clamp(rms, 0.05f, 1.0f);
+                }
+                if (keep && !shuttingDown_) {
+                    hdr->dwBytesRecorded = 0;
+                    waveInAddBuffer(hwi, hdr, sizeof(WAVEHDR));
+                }
+            }
         }
-    }
-    if (keepRecording && !self->shuttingDown_) {
-        waveInAddBuffer(hwi, hdr, sizeof(WAVEHDR));
+        if (!keep) break;
     }
 }
 
@@ -760,31 +773,44 @@ bool AssistantEngine::StartWaveCapture(AssistantEngine* self) {
     wfx.nBlockAlign = 2;
     wfx.nAvgBytesPerSec = 32000;
 
+    HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!ev) return false;
     HWAVEIN hwi = nullptr;
-    if (waveInOpen(&hwi, WAVE_MAPPER, &wfx, reinterpret_cast<DWORD_PTR>(&WaveInProc),
-                   reinterpret_cast<DWORD_PTR>(self), CALLBACK_FUNCTION) != MMSYSERR_NOERROR) {
+    if (waveInOpen(&hwi, WAVE_MAPPER, &wfx, reinterpret_cast<DWORD_PTR>(ev),
+                   0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
+        CloseHandle(ev);
         return false;
     }
 
-    std::lock_guard<std::mutex> lk(self->audioMu_);
-    self->pcmSamples_.clear();
-    self->waveIn_ = hwi;
-    self->capturing_ = true;
-    for (int i = 0; i < 2; ++i) {
-        self->waveBufs_[i].assign(1600, 0); // 100ms chunks
-        self->waveHeaders_[i].assign(sizeof(WAVEHDR), 0);
-        auto* hdr = reinterpret_cast<WAVEHDR*>(self->waveHeaders_[i].data());
-        hdr->lpData = reinterpret_cast<LPSTR>(self->waveBufs_[i].data());
-        hdr->dwBufferLength = static_cast<DWORD>(self->waveBufs_[i].size() * sizeof(int16_t));
-        waveInPrepareHeader(hwi, hdr, sizeof(WAVEHDR));
-        waveInAddBuffer(hwi, hdr, sizeof(WAVEHDR));
+    {
+        std::lock_guard<std::mutex> lk(self->audioMu_);
+        self->pcmSamples_.clear();
+        self->waveIn_ = hwi;
+        self->waveEv_ = ev;
+        self->capturing_ = true;
+        for (int i = 0; i < 4; ++i) {
+            self->waveBufs_[i].assign(1280, 0); // 80ms chunks
+            self->waveHeaders_[i].assign(sizeof(WAVEHDR), 0);
+            auto* hdr = reinterpret_cast<WAVEHDR*>(self->waveHeaders_[i].data());
+            hdr->lpData = reinterpret_cast<LPSTR>(self->waveBufs_[i].data());
+            hdr->dwBufferLength = static_cast<DWORD>(self->waveBufs_[i].size() * sizeof(int16_t));
+            waveInPrepareHeader(hwi, hdr, sizeof(WAVEHDR));
+            waveInAddBuffer(hwi, hdr, sizeof(WAVEHDR));
+        }
     }
     waveInStart(hwi);
+    self->waveThread_ = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+        auto* s = static_cast<AssistantEngine*>(p);
+        s->WaveCaptureLoop(s->waveEv_, reinterpret_cast<HWAVEIN>(s->waveIn_));
+        return 0;
+    }, self, 0, nullptr);
     return true;
 }
 
 void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
     HWAVEIN hwi = nullptr;
+    HANDLE ev = nullptr;
+    HANDLE th = nullptr;
     bool dictMode = false;
     std::vector<int16_t> samples;
     {
@@ -792,20 +818,36 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
         if (!capturing_) return;
         capturing_ = false;
         hwi = reinterpret_cast<HWAVEIN>(waveIn_);
+        ev = waveEv_;
+        th = waveThread_;
         waveIn_ = nullptr;
+        waveEv_ = nullptr;
+        waveThread_ = nullptr;
         dictMode = captureDictation_;
+    }
+    if (ev) SetEvent(ev);
+    if (th) {
+        WaitForSingleObject(th, 1500);
+        CloseHandle(th);
     }
     if (hwi) {
         waveInStop(hwi);
         waveInReset(hwi);
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 4; ++i) {
             if (waveHeaders_[i].size() >= sizeof(WAVEHDR)) {
                 auto* hdr = reinterpret_cast<WAVEHDR*>(waveHeaders_[i].data());
+                if (hdr->dwBytesRecorded > 0) {
+                    std::lock_guard<std::mutex> lk(audioMu_);
+                    const int16_t* s = reinterpret_cast<const int16_t*>(hdr->lpData);
+                    pcmSamples_.insert(pcmSamples_.end(), s, s + (hdr->dwBytesRecorded / sizeof(int16_t)));
+                }
                 waveInUnprepareHeader(hwi, hdr, sizeof(WAVEHDR));
             }
         }
         waveInClose(hwi);
     }
+    if (ev) CloseHandle(ev);
+
     {
         std::lock_guard<std::mutex> lk(audioMu_);
         samples = std::move(pcmSamples_);
@@ -819,6 +861,23 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
         return;
     }
 
+    // Gentle auto-gain boost so quiet laptop mic arrays trigger SAPI cleanly
+    int16_t peak = 0;
+    for (int16_t v : samples) {
+        int16_t av = (v < 0) ? (v == -32768 ? 32767 : -v) : v;
+        if (av > peak) peak = av;
+    }
+    if (peak > 120 && peak < 12000) {
+        float gain = std::min(10.0f, 18000.0f / static_cast<float>(peak));
+        for (auto& v : samples) {
+            int32_t scaled = static_cast<int32_t>(std::lround(v * gain));
+            v = static_cast<int16_t>(std::clamp(scaled, -32767, 32767));
+        }
+    }
+
+    // Append 250ms trailing silence so SAPI finishes the last word cleanly
+    samples.insert(samples.end(), 4000, 0);
+
     auto wav = BuildWavFromPcm16(samples, 16000);
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -830,6 +889,18 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
     std::thread([this, w = std::move(wav), dictMode]() mutable {
         HandleAudioFinished(std::move(w), dictMode);
     }).detach();
+}
+
+bool AssistantEngine::IsCapturing() const {
+    return capturing_;
+}
+
+void AssistantEngine::BeginHoldVoiceAsk() {
+    {
+        std::lock_guard<std::mutex> lk(audioMu_);
+        if (capturing_) return;
+    }
+    ToggleVoiceAsk();
 }
 
 void AssistantEngine::ToggleVoiceAsk() {

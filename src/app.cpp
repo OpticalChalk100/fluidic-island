@@ -29,6 +29,9 @@ constexpr int HOTKEY_DICTATE = 1006;
 constexpr int HOTKEY_POINT_ASK = 1007;
 constexpr int HOTKEY_RED_PEN = 1008;
 constexpr int HOTKEY_PANIC_STOP = 1009;
+constexpr int HOTKEY_TOGGLE_SHORT = 1010;
+constexpr int HOTKEY_DICTATE_SHORT = 1011;
+constexpr int HOTKEY_POINT_SHORT = 1012;
 
 constexpr UINT CMD_TRAY_OPEN = 2001;
 constexpr UINT CMD_TRAY_THEME = 2002;
@@ -130,6 +133,9 @@ FluidicIslandApp::~FluidicIslandApp() {
         UnregisterHotKey(hwnd_, HOTKEY_POINT_ASK);
         UnregisterHotKey(hwnd_, HOTKEY_RED_PEN);
         UnregisterHotKey(hwnd_, HOTKEY_PANIC_STOP);
+        UnregisterHotKey(hwnd_, HOTKEY_TOGGLE_SHORT);
+        UnregisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT);
+        UnregisterHotKey(hwnd_, HOTKEY_POINT_SHORT);
         RemoveTrayIcon();
     }
     if (trayIcon_) {
@@ -183,6 +189,9 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     RegisterHotKey(hwnd_, HOTKEY_POINT_ASK, MOD_CONTROL | MOD_ALT, 'P');
     RegisterHotKey(hwnd_, HOTKEY_RED_PEN, MOD_CONTROL | MOD_ALT, 'K');
     RegisterHotKey(hwnd_, HOTKEY_PANIC_STOP, MOD_CONTROL | MOD_SHIFT, VK_SPACE);
+    RegisterHotKey(hwnd_, HOTKEY_TOGGLE_SHORT, MOD_ALT, VK_OEM_3); // Alt+` expand/collapse
+    RegisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT, MOD_ALT, 'X');     // Alt+X dictate
+    RegisterHotKey(hwnd_, HOTKEY_POINT_SHORT, MOD_ALT, 'Q');       // Alt+Q point & lasso
 
     overlay_.Init(hInst_);
     AssistantCallbacks acb;
@@ -266,7 +275,7 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     SetTimer(hwnd_, TIMER_IDLE, 1000, nullptr);
-    SetTimer(hwnd_, TIMER_FG, 250, nullptr);
+    SetTimer(hwnd_, TIMER_FG, 70, nullptr);
     EnsureFastTimer();
 
     {
@@ -2143,6 +2152,38 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             if (wp == TIMER_FG) {
+                bool lc = (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0;
+                bool la = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
+                bool extraKey = ((GetAsyncKeyState(VK_SPACE) | GetAsyncKeyState(VK_LSHIFT) |
+                                  GetAsyncKeyState('V') | GetAsyncKeyState('D') | GetAsyncKeyState('P') |
+                                  GetAsyncKeyState('K') | GetAsyncKeyState('M') | GetAsyncKeyState('I') |
+                                  GetAsyncKeyState(VK_DELETE) | GetAsyncKeyState(VK_TAB)) & 0x8000) != 0;
+                auto nowK = std::chrono::steady_clock::now();
+                if (lc && la) {
+                    if (extraKey) {
+                        ctrlAltCancel_ = true;
+                    } else if (!ctrlAltDown_) {
+                        ctrlAltDown_ = true;
+                        ctrlAltCancel_ = false;
+                        ctrlAltDownAt_ = nowK;
+                    } else if (!ctrlAltCancel_ && !ctrlAltHolding_ &&
+                               std::chrono::duration_cast<std::chrono::milliseconds>(nowK - ctrlAltDownAt_).count() >= 220) {
+                        ctrlAltHolding_ = true;
+                        assistant_.BeginHoldVoiceAsk();
+                        EnsureFastTimer();
+                        Tick();
+                    }
+                } else {
+                    if (ctrlAltHolding_) {
+                        ctrlAltHolding_ = false;
+                        assistant_.StopAudioCaptureAndRun(false);
+                        EnsureFastTimer();
+                        Tick();
+                    }
+                    ctrlAltDown_ = false;
+                    ctrlAltCancel_ = false;
+                }
+
                 bool activeNow = (store_.GetSettings().posMode == 0) && CheckBrowserDodgeActive();
                 bool fsNow = sensors_.GetSnapshot().fullscreenAppActive;
                 if (fsNow != lastFgFsActive_ ||
@@ -2161,7 +2202,7 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
 
         case WM_HOTKEY: {
-            if (wp == HOTKEY_TOGGLE) {
+            if (wp == HOTKEY_TOGGLE || wp == HOTKEY_TOGGLE_SHORT) {
                 SetExpanded(!expanded_);
                 Tick();
             } else if (wp == HOTKEY_MIC_MUTE) {
@@ -2180,11 +2221,11 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 assistant_.ToggleVoiceAsk();
                 EnsureFastTimer();
                 Tick();
-            } else if (wp == HOTKEY_DICTATE) {
+            } else if (wp == HOTKEY_DICTATE || wp == HOTKEY_DICTATE_SHORT) {
                 assistant_.ToggleDictation();
                 EnsureFastTimer();
                 Tick();
-            } else if (wp == HOTKEY_POINT_ASK) {
+            } else if (wp == HOTKEY_POINT_ASK || wp == HOTKEY_POINT_SHORT) {
                 POINT pt{};
                 GetCursorPos(&pt);
                 assistant_.TriggerPointAndAsk(pt);

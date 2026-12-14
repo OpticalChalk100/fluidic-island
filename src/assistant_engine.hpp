@@ -93,8 +93,10 @@ public:
 
     // Voice & Dictation
     void ToggleVoiceAsk();
+    void BeginHoldVoiceAsk();
     void ToggleDictation();
     void StopAudioCaptureAndRun(bool cancel = false);
+    bool IsCapturing() const;
 
     // Queries, Point-and-Ask, Red Pen, Routines
     void SubmitAsk(const std::wstring& text);
@@ -124,7 +126,7 @@ private:
     void SaveSecretConfig();
 
     static bool StartWaveCapture(AssistantEngine* self);
-    static void CALLBACK WaveInProc(HWAVEIN hwi, UINT uMsg, DWORD_PTR dwInst, DWORD_PTR dwParam1, DWORD_PTR dwParam2);
+    void WaveCaptureLoop(HANDLE ev, HWAVEIN hwi);
     void HandleAudioFinished(std::vector<uint8_t> wavBytes, bool dictationMode);
 
     bool CallAiTextOrVision(const std::wstring& systemPrompt, const std::wstring& userPrompt,
@@ -173,11 +175,13 @@ private:
 
     // Audio capture state
     void* waveIn_ = nullptr;
+    HANDLE waveEv_ = nullptr;
+    HANDLE waveThread_ = nullptr;
     bool capturing_ = false;
     bool captureDictation_ = false;
     std::mutex audioMu_;
     std::vector<int16_t> pcmSamples_;
-    std::vector<uint8_t> waveHeaders_[2];
-    std::vector<int16_t> waveBufs_[2];
+    std::vector<uint8_t> waveHeaders_[4];
+    std::vector<int16_t> waveBufs_[4];
     volatile bool shuttingDown_ = false;
 };
