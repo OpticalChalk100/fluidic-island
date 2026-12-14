@@ -644,11 +644,13 @@ bool ScreenOverlay::CaptureScreenForAssistant(HWND excludeIsland, ScreenContextS
                     case UIA_CheckBoxControlTypeId:    return L"Check";
                     case UIA_RadioButtonControlTypeId: return L"Radio";
                     case UIA_ListItemControlTypeId:    return L"Item";
+                    case UIA_TreeItemControlTypeId:    return L"TreeItem";
+                    case UIA_SliderControlTypeId:      return L"Slider";
                     default: return nullptr;
                     }
                 };
                 std::function<void(IUIAutomationElement*, int)> dfs = [&](IUIAutomationElement* node, int depth) {
-                    if (!node || depth > 7 || visited >= 240 || collected >= 38 || (GetTickCount64() - t0) > 45ULL) return;
+                    if (!node || depth > 14 || visited >= 650 || collected >= 55 || (GetTickCount64() - t0) > 75ULL) return;
                     visited++;
 
                     CONTROLTYPEID ct = 0;
@@ -679,7 +681,7 @@ bool ScreenOverlay::CaptureScreenForAssistant(HWND excludeIsland, ScreenContextS
 
                     ComPtr<IUIAutomationElement> child;
                     if (SUCCEEDED(walker->GetFirstChildElement(node, child.Put()))) {
-                        while (child && visited < 240 && collected < 38 && (GetTickCount64() - t0) <= 45ULL) {
+                        while (child && visited < 650 && collected < 55 && (GetTickCount64() - t0) <= 75ULL) {
                             dfs(child.Get(), depth + 1);
                             ComPtr<IUIAutomationElement> next;
                             if (FAILED(walker->GetNextSiblingElement(child.Get(), next.Put()))) break;
@@ -705,6 +707,76 @@ bool ScreenOverlay::CaptureScreenForAssistant(HWND excludeIsland, ScreenContextS
 
     if (SUCCEEDED(hrCo)) CoUninitialize();
     return out.ok || !out.controlsSummary.empty();
+}
+
+bool ScreenOverlay::FindElementPointByName(HWND targetWin, const std::wstring& queryName, POINT& outCenterPx) {
+    outCenterPx = {0, 0};
+    if (!targetWin || queryName.empty()) return false;
+    std::wstring lowQ = queryName;
+    for (auto& c : lowQ) c = static_cast<wchar_t>(towlower(c));
+
+    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool found = false;
+    int bestScore = 0;
+
+    ComPtr<IUIAutomation> uia;
+    if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(uia.Put()))) && uia) {
+        ComPtr<IUIAutomationElement> rootEl;
+        ComPtr<IUIAutomationTreeWalker> walker;
+        if (SUCCEEDED(uia->ElementFromHandle(targetWin, rootEl.Put())) && rootEl &&
+            SUCCEEDED(uia->get_ControlViewWalker(walker.Put())) && walker) {
+            int visited = 0;
+            ULONGLONG t0 = GetTickCount64();
+            std::function<void(IUIAutomationElement*, int)> dfs = [&](IUIAutomationElement* node, int depth) {
+                if (!node || depth > 15 || visited >= 750 || bestScore >= 100 || (GetTickCount64() - t0) > 85ULL) return;
+                visited++;
+                BOOL offscr = TRUE;
+                node->get_CurrentIsOffscreen(&offscr);
+                RECT br{};
+                if (!offscr && SUCCEEDED(node->get_CurrentBoundingRectangle(&br)) &&
+                    br.right > br.left + 6 && br.bottom > br.top + 6) {
+                    BSTR nb = nullptr;
+                    if (SUCCEEDED(node->get_CurrentName(&nb)) && nb) {
+                        std::wstring nm(nb);
+                        SysFreeString(nb);
+                        std::wstring lowN = nm;
+                        for (auto& c : lowN) c = static_cast<wchar_t>(towlower(c));
+                        if (!lowN.empty()) {
+                            CONTROLTYPEID ct = 0;
+                            node->get_CurrentControlType(&ct);
+                            bool interactive = (ct == UIA_ButtonControlTypeId || ct == UIA_HyperlinkControlTypeId ||
+                                                ct == UIA_MenuItemControlTypeId || ct == UIA_TabItemControlTypeId ||
+                                                ct == UIA_EditControlTypeId || ct == UIA_ListItemControlTypeId ||
+                                                ct == UIA_TreeItemControlTypeId || ct == UIA_CheckBoxControlTypeId ||
+                                                ct == UIA_ComboBoxControlTypeId);
+                            int score = 0;
+                            if (lowN == lowQ) score = interactive ? 100 : 80;
+                            else if (lowN.rfind(lowQ, 0) == 0) score = interactive ? 88 : 65;
+                            else if (lowN.find(lowQ) != std::wstring::npos) score = interactive ? 76 : 55;
+                            if (score > bestScore) {
+                                bestScore = score;
+                                outCenterPx.x = (br.left + br.right) / 2;
+                                outCenterPx.y = (br.top + br.bottom) / 2;
+                                found = true;
+                            }
+                        }
+                    }
+                }
+                ComPtr<IUIAutomationElement> child;
+                if (SUCCEEDED(walker->GetFirstChildElement(node, child.Put()))) {
+                    while (child && visited < 750 && bestScore < 100 && (GetTickCount64() - t0) <= 85ULL) {
+                        dfs(child.Get(), depth + 1);
+                        ComPtr<IUIAutomationElement> next;
+                        if (FAILED(walker->GetNextSiblingElement(child.Get(), next.Put()))) break;
+                        child = std::move(next);
+                    }
+                }
+            };
+            dfs(rootEl.Get(), 0);
+        }
+    }
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+    return found;
 }
 
 bool ScreenOverlay::IsFocusedElementEditable(bool& outIsPassword, HWND& outFgHwnd) {

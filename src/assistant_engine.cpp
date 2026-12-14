@@ -920,6 +920,68 @@ void ResolveAndOpenYoutubeVideoAsync(std::wstring query, std::wstring browserExe
     }).detach();
 }
 
+void PlayInSpotifyAsync(std::wstring query, bool autoPlay) {
+    std::thread([query = std::move(query), autoPlay]() {
+        std::wstring encoded = UrlEncodeW(query);
+        LaunchTargetToFront(L"spotify:search:" + encoded, L"spotify");
+        if (!autoPlay) return;
+
+        // Wait briefly for Spotify desktop UI to navigate to search results & find matching playable row/button
+        HWND spHwnd = nullptr;
+        for (int i = 0; i < 18; ++i) {
+            Sleep(120);
+            spHwnd = FindTopmostExternalWindow(L"spotify");
+            if (!spHwnd) continue;
+            if (i < 6) continue; // give Spotify UI ~720ms to populate results
+
+            POINT pt{};
+            bool hit = ScreenOverlay::FindElementPointByName(spHwnd, L"Play " + query, pt) ||
+                       ScreenOverlay::FindElementPointByName(spHwnd, query, pt) ||
+                       ScreenOverlay::FindElementPointByName(spHwnd, L"Play", pt);
+            if (hit && (pt.x != 0 || pt.y != 0)) {
+                ForceBringToFront(spHwnd);
+                Sleep(40);
+                SetCursorPos(pt.x, pt.y);
+                Sleep(30);
+                INPUT ins[2]{};
+                ins[0].type = INPUT_MOUSE; ins[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+                ins[1].type = INPUT_MOUSE; ins[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+                SendInput(2, ins, sizeof(INPUT));
+                Sleep(45);
+                SendInput(2, ins, sizeof(INPUT));
+                return;
+            }
+        }
+    }).detach();
+}
+
+std::wstring GetEndpointFriendlyName(IMMDevice* dev) {
+    std::wstring name;
+    if (!dev) return name;
+    ComPtr<IPropertyStore> ps;
+    static const PROPERTYKEY kFriendly = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+    if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, ps.Put())) && ps) {
+        PROPVARIANT pv;
+        PropVariantInit(&pv);
+        if (SUCCEEDED(ps->GetValue(kFriendly, &pv))) {
+            if (pv.vt == VT_LPWSTR && pv.pwszVal) name = pv.pwszVal;
+            PropVariantClear(&pv);
+        }
+    }
+    return name;
+}
+
+bool IsBluetoothHeadsetMicName(const std::wstring& n) {
+    std::wstring l = ToLowerW(n);
+    return l.find(L"hands-free") != std::wstring::npos ||
+           l.find(L"bluetooth")  != std::wstring::npos ||
+           l.find(L"hfp")        != std::wstring::npos ||
+           l.find(L"headset")    != std::wstring::npos ||
+           l.find(L"buds")       != std::wstring::npos ||
+           l.find(L"airpods")    != std::wstring::npos ||
+           l.find(L"oppo")       != std::wstring::npos;
+}
+
 } // namespace
 
 AssistantEngine::AssistantEngine() = default;
@@ -1190,6 +1252,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
     };
 
     // 1. Built-in Folders
+    if (containsAny({L"screenshots folder", L"screenshot folder", L"my screenshots"})) { OpenKnownFolder(FOLDERID_Screenshots); outOutcome = L"Opened Screenshots"; return true; }
     if (containsAny({L"downloads", L"download folder"}) || lc == L"download") { OpenKnownFolder(FOLDERID_Downloads); outOutcome = L"Opened Downloads"; return true; }
     if (containsAny({L"documents", L"document folder"}) || lc == L"document") { OpenKnownFolder(FOLDERID_Documents); outOutcome = L"Opened Documents"; return true; }
     if (containsAny({L"desktop folder"}) || lc == L"open desktop") { OpenKnownFolder(FOLDERID_Desktop); outOutcome = L"Opened Desktop"; return true; }
@@ -1286,6 +1349,11 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         outOutcome = L"Reopened closed tab";
         return true;
     }
+    if (contains(L"tab") && contains(L"all") && containsAny({L"close", L"shut"})) {
+        sendToTargetWindow(L"browser", VK_CONTROL, 'W', VK_SHIFT);
+        outOutcome = L"Closed browser window tabs";
+        return true;
+    }
     if (contains(L"tab") && containsAny({L"close", L"shut", L"kill"})) {
         sendToTargetWindow(L"browser", VK_CONTROL, 'W');
         outOutcome = L"Closed browser tab";
@@ -1372,17 +1440,20 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         outOutcome = L"Muted audio";
         return true;
     }
-    if (lc == L"play" || lc == L"pause" || containsAny({L"play pause", L"resume music", L"pause music", L"pause song", L"play music", L"stop music"})) {
+    if (lc == L"play" || lc == L"pause" || lc == L"resume" ||
+        containsAny({L"play pause", L"resume music", L"pause music", L"pause song", L"play music", L"stop music",
+                     L"play this song", L"play the song", L"play current song", L"pause the song", L"pause this song", L"stop the song"})) {
         if (cb_.mediaPlayPause) cb_.mediaPlayPause();
         outOutcome = L"Toggled playback";
         return true;
     }
-    if (containsAny({L"next song", L"next track", L"skip song", L"skip track"})) {
+    if (lc == L"skip" || lc == L"next" || lc == L"skip this" ||
+        containsAny({L"next song", L"next track", L"skip song", L"skip track", L"play next"})) {
         if (cb_.mediaNext) cb_.mediaNext();
         outOutcome = L"Next track";
         return true;
     }
-    if (contains(L"prev") && containsAny({L"song", L"track"})) {
+    if (lc == L"previous" || (contains(L"prev") && containsAny({L"song", L"track"}))) {
         if (cb_.mediaPrev) cb_.mediaPrev();
         outOutcome = L"Previous track";
         return true;
@@ -1452,6 +1523,31 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         if (CloseOrControlRunningApp(q, L"maximize", outOutcome)) return true;
     }
     if (lc == L"maximize") { sendToTargetWindow(L"", VK_LWIN, VK_UP); outOutcome = L"Maximized window"; return true; }
+
+    // 7a. Spotify Direct Search & Play ("search for funk song and play in spotify", "play X in spotify", etc.)
+    if (contains(L"spotify") && (contains(L"search") || contains(L"play") || contains(L"find") || contains(L"and "))) {
+        std::wstring spQ = lc;
+        bool wantPlay = contains(L"play");
+        for (const wchar_t* strip : {L" in spotify", L" on spotify", L" using spotify", L" with spotify", L"open spotify and ", L"in spotify ", L"on spotify ", L"spotify "}) {
+            size_t pos = spQ.find(strip);
+            while (pos != std::wstring::npos) {
+                spQ = TrimW(spQ.substr(0, pos) + L" " + spQ.substr(pos + wcslen(strip)));
+                pos = spQ.find(strip);
+            }
+        }
+        for (const wchar_t* verb : {L"search for ", L"search ", L"find ", L"play "}) {
+            if (spQ.rfind(verb, 0) == 0) spQ = TrimW(spQ.substr(wcslen(verb)));
+        }
+        for (const wchar_t* tail : {L" and play it", L" and play", L" then play it", L" then play"}) {
+            size_t pos = spQ.find(tail);
+            if (pos != std::wstring::npos) spQ = TrimW(spQ.substr(0, pos) + L" " + spQ.substr(pos + wcslen(tail)));
+        }
+        if (!spQ.empty() && spQ != L"music" && spQ != L"song" && spQ != L"the song") {
+            PlayInSpotifyAsync(spQ, wantPlay);
+            outOutcome = (wantPlay ? L"Playing in Spotify: " : L"Searching Spotify: ") + spQ;
+            return true;
+        }
+    }
 
     // 7. YouTube Video/Episode Direct Play + Websites & Web Search (supports target browser!)
     if (contains(L"youtube")) {
@@ -1685,6 +1781,29 @@ void AssistantEngine::WasapiCaptureThread() {
             ComPtr<IMMDevice> dev;
             if (FAILED(en->GetDefaultAudioEndpoint(eCapture, eConsole, dev.Put())) || !dev) {
                 en->GetDefaultAudioEndpoint(eCapture, eCommunications, dev.Put());
+            }
+            // Prevent Bluetooth earbuds (OPPO Enco Buds etc.) from dropping A2DP stereo into 3-4s HFP call mode when a built-in laptop mic array is available!
+            if (dev && IsBluetoothHeadsetMicName(GetEndpointFriendlyName(dev.Get()))) {
+                ComPtr<IMMDeviceCollection> col;
+                if (SUCCEEDED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, col.Put())) && col) {
+                    UINT cnt = 0;
+                    col->GetCount(&cnt);
+                    ComPtr<IMMDevice> localBest;
+                    for (UINT i = 0; i < cnt; ++i) {
+                        ComPtr<IMMDevice> cand;
+                        if (SUCCEEDED(col->Item(i, cand.Put())) && cand) {
+                            std::wstring nm = GetEndpointFriendlyName(cand.Get());
+                            std::wstring low = ToLowerW(nm);
+                            if (IsBluetoothHeadsetMicName(nm) || low.find(L"stereo mix") != std::wstring::npos) continue;
+                            if (low.find(L"array") != std::wstring::npos || low.find(L"intel") != std::wstring::npos || low.find(L"realtek") != std::wstring::npos) {
+                                localBest = std::move(cand);
+                                break;
+                            }
+                            if (!localBest) localBest = std::move(cand);
+                        }
+                    }
+                    if (localBest) dev = std::move(localBest);
+                }
             }
             if (dev) {
                 ComPtr<IAudioClient> ac;
@@ -2249,15 +2368,16 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
         if (isCoach) {
             sysPrompt = L"You are Nūs-style speaking coach inside FluidicIsland. Reply concisely in format:\nSTRENGTH|<one exact thing the speaker did well>\nTIP|<one practical suggestion for next try>\n<short conversational prompt>";
         } else if (handsOn) {
-            sysPrompt = L"You are FluidicIsland desktop agent seeing the user's live Windows screen + UI controls list. "
-                        L"NEVER say you cannot see the screen or control apps/browsers. "
-                        L"Answer in 1 short sentence, and if the user wants ANY action on screen or PC, emit ACTION lines:\n"
-                        L"ACTION|click|<x>,<y>|<control name>\n"
+            sysPrompt = L"You are FluidicIsland desktop agent seeing the user's live Windows screen + [Clickable/Editable Screen Controls]. "
+                        L"NEVER say you cannot see the screen or control apps/browsers, and NEVER claim 'Clicking...'/'Opening...' without emitting ACTION lines! "
+                        L"If the user wants ANY action performed on screen or any app, write 1 short status sentence AND MUST append raw ACTION lines (no backticks/bullets):\n"
+                        L"ACTION|findclick|<exact visible control name from screen/controls>\n"
+                        L"ACTION|click|<x>,<y>|<control name>   (exact coords from [Controls], OR normalized 0.0-1.0 ratios inside window)\n"
                         L"ACTION|doubleclick|<x>,<y>|<control name>\n"
-                        L"ACTION|type|<text>|<optional x,y to focus first>\n"
-                        L"ACTION|key|<enter|tab|esc|space|up|down|left|right|ctrl+t|ctrl+w|ctrl+l|ctrl+a|ctrl+c|ctrl+v|alt+left|f5>\n"
+                        L"ACTION|type|<text>|<optional x,y OR control name to click first>\n"
+                        L"ACTION|key|<enter|tab|esc|space|up|down|left|right|ctrl+t|ctrl+w|ctrl+k|ctrl+e|ctrl+l|ctrl+a|ctrl+c|ctrl+v|alt+left|f5>\n"
                         L"ACTION|scroll|<down|up>|<notches>\n"
-                        L"ACTION|open|<app.exe or https url>|<optional url or arg>\n"
+                        L"ACTION|open|<app.exe or https url or uri>|<optional url or arg>\n"
                         L"ACTION|wait|<ms>";
         } else {
             sysPrompt = L"You are FluidicIsland AI, a crisp local-first Windows assistant seeing the user's live screen. Use screen/Vault context when relevant. Reply concisely in 2-3 crisp sentences.";
@@ -2282,39 +2402,89 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
         std::wstring answer;
         bool ok = CallAiTextOrVision(sysPrompt, userPrompt, imgPtr, imgPtr ? "image/jpeg" : nullptr, nullptr, nullptr, answer);
 
+        auto parseActions = [&](const std::wstring& rawText, std::vector<HandsStep>& outSteps, std::wstring& outDisp) {
+            outSteps.clear();
+            outDisp.clear();
+            std::wstringstream ss(rawText);
+            std::wstring line;
+            while (std::getline(ss, line)) {
+                std::wstring tl = TrimW(line);
+                while (!tl.empty() && (tl.front() == L'`' || tl.front() == L'-' || tl.front() == L'*' || tl.front() == L' ')) tl.erase(tl.begin());
+                while (!tl.empty() && (tl.back() == L'`' || tl.back() == L' ')) tl.pop_back();
+                if (handsOn && tl.rfind(L"ACTION|", 0) == 0) {
+                    std::vector<std::wstring> f;
+                    size_t p = 0;
+                    while (p <= tl.size()) {
+                        size_t q = tl.find(L'|', p);
+                        if (q == std::wstring::npos) { f.push_back(tl.substr(p)); break; }
+                        f.push_back(tl.substr(p, q - p));
+                        p = q + 1;
+                    }
+                    if (f.size() >= 3) {
+                        HandsStep hs;
+                        hs.kind = ToLowerW(f[1]);
+                        hs.arg1 = TrimW(f[2]);
+                        if (f.size() >= 4) hs.arg2 = TrimW(f[3]);
+                        if ((hs.kind == L"click" || hs.kind == L"doubleclick" || hs.kind == L"rightclick") &&
+                            hs.arg1.find(L',') == std::wstring::npos && f.size() >= 4) {
+                            double dx = _wtof(hs.arg1.c_str()), dy = _wtof(hs.arg2.c_str());
+                            if (dx > 0.0 && dx <= 1.0 && dy > 0.0 && dy <= 1.0 && (scr.rectPx.right > scr.rectPx.left)) {
+                                hs.xPx = scr.rectPx.left + static_cast<int>(dx * (scr.rectPx.right - scr.rectPx.left));
+                                hs.yPx = scr.rectPx.top  + static_cast<int>(dy * (scr.rectPx.bottom - scr.rectPx.top));
+                            } else {
+                                int x = _wtoi(hs.arg1.c_str()), y = _wtoi(hs.arg2.c_str());
+                                if (x != 0 || y != 0) { hs.xPx = x; hs.yPx = y; }
+                            }
+                            hs.arg2 = (f.size() >= 5) ? TrimW(f[4]) : L"";
+                        } else if ((hs.kind == L"click" || hs.kind == L"doubleclick" || hs.kind == L"rightclick") &&
+                                   hs.arg1.find(L',') != std::wstring::npos) {
+                            size_t c = hs.arg1.find(L',');
+                            double dx = _wtof(hs.arg1.substr(0, c).c_str()), dy = _wtof(hs.arg1.substr(c + 1).c_str());
+                            if (dx > 0.0 && dx <= 1.0 && dy > 0.0 && dy <= 1.0 && (scr.rectPx.right > scr.rectPx.left)) {
+                                hs.xPx = scr.rectPx.left + static_cast<int>(dx * (scr.rectPx.right - scr.rectPx.left));
+                                hs.yPx = scr.rectPx.top  + static_cast<int>(dy * (scr.rectPx.bottom - scr.rectPx.top));
+                            }
+                        }
+                        outSteps.push_back(std::move(hs));
+                    }
+                } else if (!tl.empty()) {
+                    if (!outDisp.empty()) outDisp += L"\n";
+                    outDisp += tl;
+                }
+            }
+        };
+
         std::vector<HandsStep> steps;
         std::wstring displayReply;
-        std::wstringstream ss(answer);
-        std::wstring line;
-        while (std::getline(ss, line)) {
-            std::wstring tl = TrimW(line);
-            if (handsOn && tl.rfind(L"ACTION|", 0) == 0) {
-                std::vector<std::wstring> f;
-                size_t p = 0;
-                while (p <= tl.size()) {
-                    size_t q = tl.find(L'|', p);
-                    if (q == std::wstring::npos) { f.push_back(tl.substr(p)); break; }
-                    f.push_back(tl.substr(p, q - p));
-                    p = q + 1;
+        parseActions(answer, steps, displayReply);
+
+        // Anti-hallucination guard: if AI promised to click/open/select or user issued an imperative command without emitting ACTION lines, force 1 fast retry
+        std::wstring lowClean = ToLowerW(clean);
+        std::wstring lowDisp  = ToLowerW(displayReply);
+        bool userImperative = false;
+        for (const wchar_t* iv : {L"open ", L"click ", L"play ", L"search ", L"select ", L"scroll ", L"press ", L"type ", L"close ", L"complete ", L"find ", L"switch "}) {
+            if (lowClean.find(iv) != std::wstring::npos) { userImperative = true; break; }
+        }
+        bool promisedAction = (lowDisp.find(L"clicking") != std::wstring::npos || lowDisp.find(L"opening") != std::wstring::npos ||
+                               lowDisp.find(L"selecting") != std::wstring::npos || lowDisp.find(L"i'll ") != std::wstring::npos ||
+                               lowDisp.find(L"let me ") != std::wstring::npos || lowDisp.find(L"cannot ") != std::wstring::npos);
+        if (ok && handsOn && !isCoach && steps.empty() && (userImperative || promisedAction)) {
+            std::wstring retryAnswer;
+            std::wstring retrySys = L"Convert the user's request into ONLY executable raw ACTION|... lines (no prose, no backticks) using [Clickable/Editable Screen Controls] or app shortcuts:\n"
+                                    L"ACTION|findclick|<visible control name>\n"
+                                    L"ACTION|click|<x>,<y>|<label>\n"
+                                    L"ACTION|type|<text>|<optional control name or x,y>\n"
+                                    L"ACTION|key|<enter|tab|ctrl+k|ctrl+e|ctrl+f|ctrl+a|ctrl+v|down|up|esc>\n"
+                                    L"ACTION|scroll|<down|up>|<3>\n"
+                                    L"ACTION|open|<app.exe or https url or uri>|<optional arg>";
+            if (CallAiTextOrVision(retrySys, userPrompt, nullptr, nullptr, nullptr, nullptr, retryAnswer)) {
+                std::vector<HandsStep> rSteps;
+                std::wstring rDisp;
+                parseActions(retryAnswer, rSteps, rDisp);
+                if (!rSteps.empty()) {
+                    steps = std::move(rSteps);
+                    if (displayReply.empty() || promisedAction) displayReply = L"Running " + std::to_wstring(steps.size()) + L" screen action(s)...";
                 }
-                if (f.size() >= 3) {
-                    HandsStep hs;
-                    hs.kind = ToLowerW(f[1]);
-                    hs.arg1 = TrimW(f[2]);
-                    if (f.size() >= 4) hs.arg2 = TrimW(f[3]);
-                    if ((hs.kind == L"click" || hs.kind == L"doubleclick" || hs.kind == L"rightclick") &&
-                        hs.arg1.find(L',') == std::wstring::npos && f.size() >= 4) {
-                        int x = _wtoi(hs.arg1.c_str()), y = _wtoi(hs.arg2.c_str());
-                        if (x != 0 || y != 0) {
-                            hs.xPx = x; hs.yPx = y;
-                            hs.arg2 = (f.size() >= 5) ? TrimW(f[4]) : L"";
-                        }
-                    }
-                    steps.push_back(std::move(hs));
-                }
-            } else {
-                if (!displayReply.empty()) displayReply += L"\n";
-                displayReply += tl;
             }
         }
         if (displayReply.empty()) {
@@ -2341,8 +2511,9 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
             std::lock_guard<std::mutex> lk(mu_);
             RunHandsPlanLocked(std::move(steps), 0);
         } else {
-            bool looksRefusal = (!ok) || (displayReply.find(L"cannot ") != std::wstring::npos && displayReply.find(L"cannot directly") != std::wstring::npos);
-            PlayOutcomeChimeAsync(looksRefusal);
+            bool looksRefusalOrNoAction = (!ok) || (userImperative && steps.empty()) ||
+                                          (lowDisp.find(L"cannot ") != std::wstring::npos || lowDisp.find(L"can't ") != std::wstring::npos);
+            PlayOutcomeChimeAsync(looksRefusalOrNoAction);
             if (ok && voiceReply_) SpeakTextAsync(displayReply);
         }
         NotifyChanged();
@@ -2607,11 +2778,29 @@ bool AssistantEngine::ExecuteSingleHandsStep(const HandsStep& st) {
         Sleep(350);
         return true;
     }
+    if (st.kind == L"findclick") {
+        HWND fg = FindTopmostExternalWindow();
+        POINT pt{};
+        if (fg && ScreenOverlay::FindElementPointByName(fg, st.arg1, pt)) {
+            clickAt(pt.x, pt.y, false, false);
+            Sleep(140);
+            return true;
+        }
+        return false;
+    }
     if (st.kind == L"click" || st.kind == L"doubleclick" || st.kind == L"rightclick") {
         int x = st.xPx, y = st.yPx;
         if (x == 0 && y == 0) parseXY(st.arg1, x, y);
         if (x != 0 || y != 0) {
             clickAt(x, y, st.kind == L"doubleclick", st.kind == L"rightclick");
+            Sleep(140);
+            return true;
+        }
+        HWND fg = FindTopmostExternalWindow();
+        POINT pt{};
+        std::wstring q = !st.arg2.empty() ? st.arg2 : st.arg1;
+        if (fg && !q.empty() && ScreenOverlay::FindElementPointByName(fg, q, pt)) {
+            clickAt(pt.x, pt.y, st.kind == L"doubleclick", st.kind == L"rightclick");
             Sleep(140);
             return true;
         }
@@ -2622,6 +2811,13 @@ bool AssistantEngine::ExecuteSingleHandsStep(const HandsStep& st) {
         if (parseXY(st.arg2, tx, ty)) {
             clickAt(tx, ty, false, false);
             Sleep(95);
+        } else if (!st.arg2.empty()) {
+            HWND fg = FindTopmostExternalWindow();
+            POINT pt{};
+            if (fg && ScreenOverlay::FindElementPointByName(fg, st.arg2, pt)) {
+                clickAt(pt.x, pt.y, false, false);
+                Sleep(95);
+            } else if (fg) { ForceBringToFront(fg); Sleep(55); }
         } else {
             HWND fg = FindTopmostExternalWindow();
             if (fg) { ForceBringToFront(fg); Sleep(55); }
@@ -2670,6 +2866,9 @@ bool AssistantEngine::ExecuteSingleHandsStep(const HandsStep& st) {
         else if (k == L"f11")       SendKeyChord(0, VK_F11);
         else if (k == L"ctrl+t")    SendKeyChord(VK_CONTROL, 'T');
         else if (k == L"ctrl+w")    SendKeyChord(VK_CONTROL, 'W');
+        else if (k == L"ctrl+shift+w") SendKeyChord(VK_CONTROL, 'W', VK_SHIFT);
+        else if (k == L"ctrl+k")    SendKeyChord(VK_CONTROL, 'K');
+        else if (k == L"ctrl+e")    SendKeyChord(VK_CONTROL, 'E');
         else if (k == L"ctrl+l")    SendKeyChord(VK_CONTROL, 'L');
         else if (k == L"ctrl+a")    SendKeyChord(VK_CONTROL, 'A');
         else if (k == L"ctrl+c")    SendKeyChord(VK_CONTROL, 'C');
@@ -2677,6 +2876,7 @@ bool AssistantEngine::ExecuteSingleHandsStep(const HandsStep& st) {
         else if (k == L"ctrl+s")    SendKeyChord(VK_CONTROL, 'S');
         else if (k == L"ctrl+f")    SendKeyChord(VK_CONTROL, 'F');
         else if (k == L"ctrl+z")    SendKeyChord(VK_CONTROL, 'Z');
+        else if (k == L"ctrl+enter") SendKeyChord(VK_CONTROL, VK_RETURN);
         else if (k == L"alt+left")  SendKeyChord(VK_MENU, VK_LEFT);
         else if (k == L"alt+right") SendKeyChord(VK_MENU, VK_RIGHT);
         else if (k == L"alt+f4")    SendKeyChord(VK_MENU, VK_F4);

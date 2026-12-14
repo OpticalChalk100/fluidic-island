@@ -52,6 +52,7 @@ public:
     bool InspectAndCapturePoint(POINT cursorPx, HWND excludeIsland, PointInspection& out);
     bool CaptureForegroundJpeg(HWND excludeIsland, std::vector<uint8_t>& outJpeg, RECT& outRectPx, bool& outBlockedPassword);
     bool CaptureScreenForAssistant(HWND excludeIsland, ScreenContextSnapshot& out);
+    static bool FindElementPointByName(HWND targetWin, const std::wstring& queryName, POINT& outCenterPx);
     static bool IsFocusedElementEditable(bool& outIsPassword, HWND& outFgHwnd);
 
 private:
