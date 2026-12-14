@@ -6,6 +6,9 @@
 #include <sapi.h>
 #include <shlobj.h>
 #include <shellapi.h>
+#include <psapi.h>
+#include <unordered_map>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -284,10 +287,216 @@ void SendUnicodeString(const std::wstring& s) {
     if (!ins.empty()) SendInput(static_cast<UINT>(ins.size()), ins.data(), sizeof(INPUT));
 }
 
+bool IsFluidicOwnWindow(HWND h) {
+    wchar_t cls[96]{};
+    GetClassNameW(h, cls, 95);
+    return _wcsicmp(cls, L"FluidicIslandStageWnd") == 0 ||
+           _wcsicmp(cls, L"FluidicOverlayWnd") == 0 ||
+           _wcsicmp(cls, L"FluidicWallDockWnd") == 0 ||
+           _wcsicmp(cls, L"FluidicWallHostWnd") == 0 ||
+           _wcsicmp(cls, L"FluidicWallQuickWnd") == 0 ||
+           _wcsicmp(cls, L"FluidicWallPreviewWnd") == 0 ||
+           _wcsicmp(cls, L"Progman") == 0 ||
+           _wcsicmp(cls, L"WorkerW") == 0 ||
+           _wcsicmp(cls, L"Shell_TrayWnd") == 0;
+}
+
+bool WindowMatchesHint(HWND h, const std::wstring& hint) {
+    if (hint.empty()) return false;
+    std::wstring lowHint = ToLowerW(hint);
+    wchar_t title[512]{};
+    GetWindowTextW(h, title, 511);
+    std::wstring lowTitle = ToLowerW(title);
+    if (!lowTitle.empty() && lowTitle.find(lowHint) != std::wstring::npos) return true;
+
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != 0) {
+        HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (hp) {
+            wchar_t pbuf[MAX_PATH]{};
+            DWORD plen = MAX_PATH;
+            if (QueryFullProcessImageNameW(hp, 0, pbuf, &plen)) {
+                std::wstring pname = ToLowerW(fs::path(pbuf).stem().wstring());
+                if (lowHint == L"browser" &&
+                    (pname == L"brave" || pname == L"chrome" || pname == L"msedge" ||
+                     pname == L"firefox" || pname == L"opera" || pname == L"arc")) {
+                    CloseHandle(hp);
+                    return true;
+                }
+                if (pname.find(lowHint) != std::wstring::npos || lowHint.find(pname) != std::wstring::npos) {
+                    CloseHandle(hp);
+                    return true;
+                }
+            }
+            CloseHandle(hp);
+        }
+    }
+    return false;
+}
+
+void ForceBringToFront(HWND h) {
+    if (!h || !IsWindow(h)) return;
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    else if (!IsWindowVisible(h)) ShowWindow(h, SW_SHOW);
+
+    AllowSetForegroundWindow(ASFW_ANY);
+    HWND fg = GetForegroundWindow();
+    DWORD fgTid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    DWORD curTid = GetCurrentThreadId();
+    bool attached = (fgTid != 0 && fgTid != curTid) ? (AttachThreadInput(curTid, fgTid, TRUE) != 0) : false;
+
+    SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+
+    if (attached) AttachThreadInput(curTid, fgTid, FALSE);
+
+    // Exact potlakai/nus-companion hands.ps1 Activate() Alt-tap unlock if foreground lock still resisted
+    if (GetForegroundWindow() != h) {
+        keybd_event(VK_MENU, 0, 0, 0);
+        keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+        SetForegroundWindow(h);
+        BringWindowToTop(h);
+    }
+}
+
+void SettleAndFocusAsync(std::wstring hint, HWND beforeFg) {
+    std::thread([hint = std::move(hint), beforeFg]() {
+        struct EnumCtx {
+            std::wstring hint;
+            HWND beforeFg;
+            HWND matchedExisting = nullptr;
+            HWND matchedNew = nullptr;
+        };
+        auto findTarget = [&](bool allowExisting) -> HWND {
+            EnumCtx ctx{hint, beforeFg, nullptr, nullptr};
+            EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+                if (!IsWindowVisible(h) || IsFluidicOwnWindow(h)) return TRUE;
+                RECT r{};
+                if (!GetWindowRect(h, &r) || (r.right - r.left) < 120 || (r.bottom - r.top) < 80) return TRUE;
+                LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return TRUE;
+                auto* c = reinterpret_cast<EnumCtx*>(lp);
+                if (!c->hint.empty() && WindowMatchesHint(h, c->hint)) {
+                    if (h != c->beforeFg && !c->matchedNew) c->matchedNew = h;
+                    if (!c->matchedExisting) c->matchedExisting = h;
+                } else if (c->hint.empty() && h != c->beforeFg && !c->matchedNew) {
+                    c->matchedNew = h;
+                }
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&ctx));
+            if (ctx.matchedNew) return ctx.matchedNew;
+            return allowExisting ? ctx.matchedExisting : nullptr;
+        };
+
+        // Wait up to 2.0s at 40ms intervals for newly launched window; fall back to existing matching window
+        for (int iter = 0; iter < 45; ++iter) {
+            HWND target = findTarget(iter >= 4);
+            if (target) {
+                ForceBringToFront(target);
+                if (GetForegroundWindow() == target) break;
+            }
+            Sleep(40);
+        }
+    }).detach();
+}
+
+std::wstring ResolveExeCached(const std::wstring& exeName) {
+    static std::mutex cacheMu;
+    static std::unordered_map<std::wstring, std::wstring> cache;
+    std::wstring key = ToLowerW(exeName);
+    {
+        std::lock_guard<std::mutex> lk(cacheMu);
+        auto it = cache.find(key);
+        if (it != cache.end()) return it->second;
+    }
+
+    std::wstring found;
+    // Exact port of companion/src/reflex/executor.js browserExe registry App Paths lookup
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        std::wstring sub = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + exeName;
+        wchar_t val[MAX_PATH * 2]{};
+        DWORD sz = sizeof(val);
+        if (RegGetValueW(hive, sub.c_str(), L"", RRF_RT_REG_SZ, nullptr, val, &sz) == ERROR_SUCCESS) {
+            std::wstring cand = TrimW(val);
+            if (cand.size() >= 2 && cand.front() == L'"' && cand.back() == L'"') cand = cand.substr(1, cand.size() - 2);
+            wchar_t exp[MAX_PATH * 2]{};
+            if (ExpandEnvironmentStringsW(cand.c_str(), exp, MAX_PATH * 2) > 0) cand = exp;
+            if (fs::exists(fs::path(cand))) { found = cand; break; }
+        }
+    }
+    if (found.empty()) {
+        wchar_t la[MAX_PATH]{};
+        if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH) > 0) {
+            std::wstring alias = std::wstring(la) + L"\\Microsoft\\WindowsApps\\" + exeName;
+            if (fs::exists(fs::path(alias))) found = alias;
+        }
+    }
+    if (found.empty()) {
+        wchar_t buf[MAX_PATH]{};
+        if (SearchPathW(nullptr, exeName.c_str(), nullptr, MAX_PATH, buf, nullptr) > 0) found = buf;
+    }
+
+    std::lock_guard<std::mutex> lk(cacheMu);
+    cache[key] = found;
+    return found;
+}
+
+void LaunchTargetToFront(const std::wstring& cmd, const std::wstring& focusHint, const std::wstring& args = {}) {
+    AllowSetForegroundWindow(ASFW_ANY);
+    HWND beforeFg = GetForegroundWindow();
+
+    // If app is already open (e.g. Spotify/Brave/VS Code), focus it immediately BEFORE shell IPC even finishes!
+    if (!focusHint.empty()) {
+        HWND already = nullptr;
+        struct FindCur { std::wstring hint; HWND out; } fc{focusHint, nullptr};
+        EnumWindows([](HWND h, LPARAM lp) -> BOOL {
+            if (!IsWindowVisible(h) || IsFluidicOwnWindow(h)) return TRUE;
+            auto* f = reinterpret_cast<FindCur*>(lp);
+            if (WindowMatchesHint(h, f->hint)) { f->out = h; return FALSE; }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&fc));
+        already = fc.out;
+        if (already && args.empty() && cmd.find(L"://") == std::wstring::npos) {
+            ForceBringToFront(already);
+            return;
+        }
+    }
+
+    bool launchedDirect = false;
+    if (cmd.find(L':') == std::wstring::npos && cmd.size() >= 4) {
+        std::wstring exePath = ResolveExeCached(cmd);
+        if (!exePath.empty()) {
+            std::wstring cmdLine = L"\"" + exePath + L"\"";
+            if (!args.empty()) cmdLine += L" \"" + args + L"\"";
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESHOWWINDOW;
+            si.wShowWindow = SW_SHOWNORMAL;
+            PROCESS_INFORMATION pi{};
+            std::vector<wchar_t> buf(cmdLine.begin(), cmdLine.end());
+            buf.push_back(L'\0');
+            if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                launchedDirect = true;
+            }
+        }
+    }
+    if (!launchedDirect) {
+        ShellExecuteW(nullptr, L"open", cmd.c_str(), args.empty() ? nullptr : args.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+    SettleAndFocusAsync(focusHint, beforeFg);
+}
+
 void OpenKnownFolder(REFKNOWNFOLDERID fid) {
     PWSTR p = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(fid, 0, nullptr, &p)) && p) {
+        AllowSetForegroundWindow(ASFW_ANY);
+        HWND beforeFg = GetForegroundWindow();
         ShellExecuteW(nullptr, L"open", p, nullptr, nullptr, SW_SHOWNORMAL);
+        SettleAndFocusAsync(L"explorer", beforeFg);
         CoTaskMemFree(p);
     }
 }
@@ -578,32 +787,33 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
     if (contains(L"close tab")) { SendKeyChord(VK_CONTROL, 'W'); outOutcome = L"Closed tab"; return true; }
 
     if (contains(L"open youtube") || lc == L"youtube") {
-        ShellExecuteW(nullptr, L"open", L"https://www.youtube.com", nullptr, nullptr, SW_SHOWNORMAL);
+        LaunchTargetToFront(L"https://www.youtube.com", L"browser");
         outOutcome = L"Opened YouTube";
         return true;
     }
     if (contains(L"open gmail") || contains(L"check gmail")) {
-        ShellExecuteW(nullptr, L"open", L"https://mail.google.com", nullptr, nullptr, SW_SHOWNORMAL);
+        LaunchTargetToFront(L"https://mail.google.com", L"browser");
         outOutcome = L"Opened Gmail";
         return true;
     }
     if (contains(L"open notepad") || lc == L"notepad") {
-        ShellExecuteW(nullptr, L"open", L"notepad.exe", nullptr, nullptr, SW_SHOWNORMAL);
+        LaunchTargetToFront(L"notepad.exe", L"notepad");
         outOutcome = L"Opened Notepad";
         return true;
     }
     if (contains(L"calculator") || lc == L"calc") {
-        ShellExecuteW(nullptr, L"open", L"calc.exe", nullptr, nullptr, SW_SHOWNORMAL);
+        LaunchTargetToFront(L"calc.exe", L"calculator");
         outOutcome = L"Opened Calculator";
         return true;
     }
     if (contains(L"open settings") || contains(L"windows settings")) {
-        ShellExecuteW(nullptr, L"open", L"ms-settings:", nullptr, nullptr, SW_SHOWNORMAL);
+        LaunchTargetToFront(L"ms-settings:", L"settings");
         outOutcome = L"Opened Windows Settings";
         return true;
     }
     if (contains(L"open browser") || contains(L"open chrome") || contains(L"open brave")) {
-        ShellExecuteW(nullptr, L"open", L"https://www.google.com", nullptr, nullptr, SW_SHOWNORMAL);
+        std::wstring b = contains(L"chrome") ? L"chrome.exe" : L"brave.exe";
+        LaunchTargetToFront(b, contains(L"chrome") ? L"chrome" : L"brave");
         outOutcome = L"Opened Browser";
         return true;
     }
@@ -611,7 +821,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         size_t sp = input.find(L' ');
         std::wstring q = (sp != std::wstring::npos) ? TrimW(input.substr(sp + 1)) : L"";
         if (!q.empty()) {
-            ShellExecuteW(nullptr, L"open", (L"https://www.google.com/search?q=" + UrlEncodeW(q)).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            LaunchTargetToFront(L"https://www.google.com/search?q=" + UrlEncodeW(q), L"browser");
             outOutcome = L"Searched: " + q;
             return true;
         }
@@ -722,7 +932,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
             }
         }
         if (bestApp && bestScore >= 0.60) {
-            ShellExecuteW(nullptr, L"open", bestApp->cmd, nullptr, nullptr, SW_SHOWNORMAL);
+            LaunchTargetToFront(bestApp->cmd, bestApp->alias);
             outOutcome = std::wstring(L"Opened ") + bestApp->label;
             return true;
         }
@@ -760,7 +970,7 @@ void AssistantEngine::WasapiCaptureThread() {
                             ac->Start();
                             wasapiRan = true;
                             while (!shuttingDown_) {
-                                if (WaitForSingleObject(waveStopEv_, 25) == WAIT_OBJECT_0) break;
+                                if (WaitForSingleObject(waveStopEv_, 10) == WAIT_OBJECT_0) break;
                                 {
                                     std::lock_guard<std::mutex> lk(audioMu_);
                                     if (!capturing_) break;
@@ -870,7 +1080,7 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
     }
     if (stopEv) SetEvent(stopEv);
     if (th) {
-        WaitForSingleObject(th, 1500);
+        WaitForSingleObject(th, 500);
         CloseHandle(th);
     }
     if (stopEv) CloseHandle(stopEv);
@@ -899,6 +1109,26 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
         for (auto& v : samples) {
             int32_t scaled = static_cast<int32_t>(std::lround(v * gain));
             v = static_cast<int16_t>(std::clamp(scaled, -32767, 32767));
+        }
+    }
+
+    // Trim leading/trailing dead air (> 120ms pad kept) to halve Whisper decode latency!
+    if (samples.size() > 6400) {
+        size_t firstSpeech = samples.size(), lastSpeech = 0;
+        for (size_t i = 0; i < samples.size(); ++i) {
+            int32_t av = samples[i] < 0 ? -static_cast<int32_t>(samples[i]) : static_cast<int32_t>(samples[i]);
+            if (av > 750) {
+                if (firstSpeech == samples.size()) firstSpeech = i;
+                lastSpeech = i;
+            }
+        }
+        if (firstSpeech < lastSpeech) {
+            size_t lo = (firstSpeech > 1920) ? (firstSpeech - 1920) : 0;
+            size_t hi = std::min(samples.size(), lastSpeech + 1920);
+            if (hi - lo >= 3200) {
+                samples.assign(samples.begin() + static_cast<ptrdiff_t>(lo),
+                               samples.begin() + static_cast<ptrdiff_t>(hi));
+            }
         }
     }
 
