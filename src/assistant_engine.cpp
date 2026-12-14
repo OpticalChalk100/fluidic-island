@@ -812,6 +812,114 @@ std::wstring UrlEncodeW(const std::wstring& w) {
     return Utf8ToWide(out);
 }
 
+void PlayOutcomeChimeAsync(bool isError) {
+    std::thread([isError]() {
+        constexpr DWORD kRate = 22050;
+        auto addTone = [](std::vector<int16_t>& pcm, double freqHz, int ms, double amp) {
+            int n = (kRate * ms) / 1000;
+            int fade = std::min(n / 4, static_cast<int>((kRate * 12) / 1000));
+            for (int i = 0; i < n; ++i) {
+                double t = static_cast<double>(i) / kRate;
+                double env = 1.0;
+                if (i < fade) env = static_cast<double>(i) / std::max(1, fade);
+                else if (i > n - fade) env = static_cast<double>(n - i) / std::max(1, fade);
+                double s = std::sin(2.0 * 3.14159265358979323846 * freqHz * t) * env * amp;
+                pcm.push_back(static_cast<int16_t>(std::clamp(s * 32767.0, -32767.0, 32767.0)));
+            }
+        };
+        auto addGap = [](std::vector<int16_t>& pcm, int ms) {
+            pcm.insert(pcm.end(), (kRate * ms) / 1000, 0);
+        };
+
+        std::vector<int16_t> pcm;
+        if (!isError) {
+            // Crisp ascending two-note confirmation chime (E5 -> B5)
+            addTone(pcm, 659.25, 65, 0.22);
+            addGap(pcm, 20);
+            addTone(pcm, 987.77, 105, 0.25);
+        } else {
+            // Soft low descending two-note error chime (Eb4 -> Bb3)
+            addTone(pcm, 311.13, 85, 0.26);
+            addGap(pcm, 25);
+            addTone(pcm, 233.08, 125, 0.28);
+        }
+
+        uint32_t dataBytes = static_cast<uint32_t>(pcm.size() * sizeof(int16_t));
+        uint32_t riffSize = 36 + dataBytes;
+        std::vector<uint8_t> wav(44 + dataBytes);
+        memcpy(wav.data(), "RIFF", 4);
+        memcpy(wav.data() + 4, &riffSize, 4);
+        memcpy(wav.data() + 8, "WAVEfmt ", 8);
+        uint32_t fmtSz = 16; uint16_t pcmFmt = 1, ch = 1, blk = 2, bps = 16;
+        uint32_t sr = kRate, byteRate = kRate * 2;
+        memcpy(wav.data() + 16, &fmtSz, 4);
+        memcpy(wav.data() + 20, &pcmFmt, 2);
+        memcpy(wav.data() + 22, &ch, 2);
+        memcpy(wav.data() + 24, &sr, 4);
+        memcpy(wav.data() + 28, &byteRate, 4);
+        memcpy(wav.data() + 32, &blk, 2);
+        memcpy(wav.data() + 34, &bps, 2);
+        memcpy(wav.data() + 36, "data", 4);
+        memcpy(wav.data() + 40, &dataBytes, 4);
+        if (dataBytes > 0) memcpy(wav.data() + 44, pcm.data(), dataBytes);
+        PlaySoundW(reinterpret_cast<LPCWSTR>(wav.data()), nullptr, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
+    }).detach();
+}
+
+void LaunchUrlInSelectedBrowser(const std::wstring& url, const std::wstring& browserExe, const std::wstring& browserHint) {
+    if (!browserExe.empty()) {
+        LaunchTargetToFront(browserExe, browserHint.empty() ? L"browser" : browserHint, url);
+    } else {
+        LaunchTargetToFront(url, L"browser");
+    }
+}
+
+void ResolveAndOpenYoutubeVideoAsync(std::wstring query, std::wstring browserExe, std::wstring browserHint) {
+    std::thread([query = std::move(query), browserExe = std::move(browserExe), browserHint = std::move(browserHint)]() {
+        std::wstring encoded = UrlEncodeW(query);
+        std::wstring finalUrl = L"https://www.youtube.com/results?search_query=" + encoded;
+
+        HINTERNET hSess = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64)", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
+        if (hSess) {
+            WinHttpSetTimeouts(hSess, 1400, 1600, 1800, 1800);
+            HINTERNET hConn = WinHttpConnect(hSess, L"www.youtube.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+            if (hConn) {
+                std::wstring path = L"/results?search_query=" + encoded;
+                HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                                    WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+                if (hReq) {
+                    if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) &&
+                        WinHttpReceiveResponse(hReq, nullptr)) {
+                        std::string html;
+                        DWORD avail = 0;
+                        const std::string marker = "\"videoRenderer\":{\"videoId\":\"";
+                        while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0 && html.size() < 480 * 1024) {
+                            std::string chunk(avail, '\0');
+                            DWORD rd = 0;
+                            if (!WinHttpReadData(hReq, chunk.data(), avail, &rd) || rd == 0) break;
+                            html.append(chunk.data(), rd);
+                            size_t mpos = html.find(marker);
+                            if (mpos != std::string::npos && html.size() >= mpos + marker.size() + 11) {
+                                std::string vid = html.substr(mpos + marker.size(), 11);
+                                bool valid = true;
+                                for (char c : vid) {
+                                    if (!isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_') { valid = false; break; }
+                                }
+                                if (valid) finalUrl = L"https://www.youtube.com/watch?v=" + Utf8ToWide(vid);
+                                break;
+                            }
+                        }
+                    }
+                    WinHttpCloseHandle(hReq);
+                }
+                WinHttpCloseHandle(hConn);
+            }
+            WinHttpCloseHandle(hSess);
+        }
+        LaunchUrlInSelectedBrowser(finalUrl, browserExe, browserHint);
+    }).detach();
+}
+
 } // namespace
 
 AssistantEngine::AssistantEngine() = default;
@@ -1030,6 +1138,41 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         }
     }
     if (lc.empty()) return false;
+
+    // Extract explicit target browser ("in brave open ...", "... in chrome", "open brave and ...")
+    std::wstring targetBrowserExe, targetBrowserHint;
+    struct BrowserTag { const wchar_t* kw; const wchar_t* exe; const wchar_t* hint; };
+    static const BrowserTag kBrowsers[] = {
+        {L"brave",   L"brave.exe",   L"brave"},
+        {L"chrome",  L"chrome.exe",  L"chrome"},
+        {L"edge",    L"msedge.exe",  L"msedge"},
+        {L"firefox", L"firefox.exe", L"firefox"},
+    };
+    for (const auto& br : kBrowsers) {
+        for (const wchar_t* prep : {L"in ", L"on ", L"using ", L"with ", L"via "}) {
+            std::wstring pat = std::wstring(prep) + br.kw;
+            size_t p = lc.find(pat);
+            if (p != std::wstring::npos) {
+                size_t endP = p + pat.size();
+                if (endP == lc.size() || lc[endP] == L' ') {
+                    targetBrowserExe = br.exe;
+                    targetBrowserHint = br.hint;
+                    lc = TrimW(lc.substr(0, p) + L" " + lc.substr(endP));
+                    break;
+                }
+            }
+        }
+        if (!targetBrowserExe.empty()) break;
+    }
+    for (const auto& br : kBrowsers) {
+        std::wstring lead = std::wstring(L"open ") + br.kw + L" and ";
+        if (lc.rfind(lead, 0) == 0) {
+            targetBrowserExe = br.exe;
+            targetBrowserHint = br.hint;
+            lc = TrimW(lc.substr(lead.size()));
+            break;
+        }
+    }
 
     auto contains = [&](const wchar_t* kw) { return lc.find(kw) != std::wstring::npos; };
     auto containsAny = [&](std::initializer_list<const wchar_t*> kws) {
@@ -1310,12 +1453,60 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
     }
     if (lc == L"maximize") { sendToTargetWindow(L"", VK_LWIN, VK_UP); outOutcome = L"Maximized window"; return true; }
 
-    // 7. Websites & Web Search
-    if (lc.rfind(L"search youtube for ", 0) == 0 || lc.rfind(L"youtube search ", 0) == 0) {
-        std::wstring q = TrimW(lc.substr(lc.rfind(L"search youtube for ", 0) == 0 ? 19 : 15));
-        if (!q.empty()) {
-            LaunchTargetToFront(L"https://www.youtube.com/results?search_query=" + UrlEncodeW(q), L"browser");
-            outOutcome = L"Searched YouTube: " + q;
+    // 7. YouTube Video/Episode Direct Play + Websites & Web Search (supports target browser!)
+    if (contains(L"youtube")) {
+        std::wstring ytQuery;
+        bool autoPlay = false;
+
+        // Pattern A: "open youtube and [in that / then] open/play/watch/search <query>"
+        size_t ytPos = lc.find(L"youtube");
+        size_t andPos = lc.find(L" and ", ytPos);
+        if (andPos != std::wstring::npos) {
+            std::wstring rest = TrimW(lc.substr(andPos + 5));
+            for (const wchar_t* lead : {L"in that ", L"on that ", L"in it ", L"there ", L"then ", L"open ", L"play ", L"watch ", L"find ", L"search for ", L"search "}) {
+                size_t l = wcslen(lead);
+                if (rest.rfind(lead, 0) == 0) {
+                    if (wcscmp(lead, L"open ") == 0 || wcscmp(lead, L"play ") == 0 || wcscmp(lead, L"watch ") == 0) autoPlay = true;
+                    rest = TrimW(rest.substr(l));
+                }
+            }
+            if (rest.find(L"search ") == std::wstring::npos) autoPlay = true;
+            ytQuery = rest;
+        }
+
+        // Pattern B: "play/open/watch <query> on/in youtube"
+        if (ytQuery.empty()) {
+            for (const wchar_t* onYt : {L" on youtube", L" in youtube"}) {
+                size_t p = lc.find(onYt);
+                if (p != std::wstring::npos && p > 2) {
+                    std::wstring left = TrimW(lc.substr(0, p));
+                    for (const wchar_t* lead : {L"open ", L"play ", L"watch ", L"find ", L"search for ", L"search "}) {
+                        size_t l = wcslen(lead);
+                        if (left.rfind(lead, 0) == 0) left = TrimW(left.substr(l));
+                    }
+                    ytQuery = left;
+                    autoPlay = true;
+                    break;
+                }
+            }
+        }
+
+        // Pattern C: "search youtube for <query>" / "youtube search <query>" / "youtube <query>"
+        if (ytQuery.empty()) {
+            if (lc.rfind(L"search youtube for ", 0) == 0) ytQuery = TrimW(lc.substr(19));
+            else if (lc.rfind(L"search youtube ", 0) == 0) ytQuery = TrimW(lc.substr(15));
+            else if (lc.rfind(L"youtube search ", 0) == 0) ytQuery = TrimW(lc.substr(15));
+            else if (lc.rfind(L"youtube ", 0) == 0) { ytQuery = TrimW(lc.substr(8)); autoPlay = true; }
+        }
+
+        if (!ytQuery.empty()) {
+            if (autoPlay) {
+                ResolveAndOpenYoutubeVideoAsync(ytQuery, targetBrowserExe, targetBrowserHint);
+                outOutcome = L"Opening YouTube: " + ytQuery;
+            } else {
+                LaunchUrlInSelectedBrowser(L"https://www.youtube.com/results?search_query=" + UrlEncodeW(ytQuery), targetBrowserExe, targetBrowserHint);
+                outOutcome = L"Searched YouTube: " + ytQuery;
+            }
             return true;
         }
     }
@@ -1324,7 +1515,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         std::wstring q = (sp != std::wstring::npos) ? TrimW(lc.substr(sp + 1)) : L"";
         if (q.rfind(L"for ", 0) == 0) q = TrimW(q.substr(4));
         if (!q.empty()) {
-            LaunchTargetToFront(L"https://www.google.com/search?q=" + UrlEncodeW(q), L"browser");
+            LaunchUrlInSelectedBrowser(L"https://www.google.com/search?q=" + UrlEncodeW(q), targetBrowserExe, targetBrowserHint);
             outOutcome = L"Searched Google: " + q;
             return true;
         }
@@ -1409,7 +1600,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
     }
     if (target.empty() && lc.size() >= 3) {
         for (const auto& sm : kSites) {
-            if (lc == sm.kw) { LaunchTargetToFront(sm.url, L"browser"); outOutcome = std::wstring(L"Opened ") + sm.label; return true; }
+            if (lc == sm.kw) { LaunchUrlInSelectedBrowser(sm.url, targetBrowserExe, targetBrowserHint); outOutcome = std::wstring(L"Opened ") + sm.label; return true; }
         }
         target = lc;
     }
@@ -1428,7 +1619,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
         for (const wchar_t* tld : {L".com", L".org", L".net", L".io", L".ai", L".in", L".dev", L".edu"}) {
             if (target.find(tld) != std::wstring::npos && target.find(L' ') == std::wstring::npos) {
                 std::wstring url = (target.rfind(L"http", 0) == 0) ? target : (L"https://" + target);
-                LaunchTargetToFront(url, L"browser");
+                LaunchUrlInSelectedBrowser(url, targetBrowserExe, targetBrowserHint);
                 outOutcome = L"Opened " + target;
                 return true;
             }
@@ -1436,7 +1627,7 @@ bool AssistantEngine::TryLocalReflex(const std::wstring& input, std::wstring& ou
 
         for (const auto& sm : kSites) {
             if (target == sm.kw) {
-                LaunchTargetToFront(sm.url, L"browser");
+                LaunchUrlInSelectedBrowser(sm.url, targetBrowserExe, targetBrowserHint);
                 outOutcome = std::wstring(L"Opened ") + sm.label;
                 return true;
             }
@@ -1849,11 +2040,14 @@ void AssistantEngine::HandleAudioFinished(std::vector<int16_t> samples, bool dic
         }
         if (!transcript.empty()) {
             if (PasteDictationText(transcript)) {
+                PlayOutcomeChimeAsync(false);
                 if (cb_.showToast) cb_.showToast(L"Pasted dictation");
             } else {
+                PlayOutcomeChimeAsync(true);
                 if (cb_.showToast) cb_.showToast(L"Dictation ready (focus text box)");
             }
         } else {
+            PlayOutcomeChimeAsync(true);
             if (cb_.showToast) cb_.showToast(wErr == L"whisper_not_installed" ? L"Install Whisper in AI -> Setup" : L"No speech heard");
         }
         NotifyChanged();
@@ -1863,6 +2057,7 @@ void AssistantEngine::HandleAudioFinished(std::vector<int16_t> samples, bool dic
     if (!transcript.empty()) {
         std::wstring reflexOut;
         if (TryLocalReflex(transcript, reflexOut)) {
+            PlayOutcomeChimeAsync(false);
             std::lock_guard<std::mutex> lk(mu_);
             phase_ = AssistantPhase::Idle;
             lastPrompt_ = transcript;
@@ -1873,6 +2068,7 @@ void AssistantEngine::HandleAudioFinished(std::vector<int16_t> samples, bool dic
             return;
         }
         if (key.empty() && prv != AiProvider::OllamaLocal) {
+            PlayOutcomeChimeAsync(true);
             std::lock_guard<std::mutex> lk(mu_);
             phase_ = AssistantPhase::Idle;
             lastPrompt_ = transcript;
@@ -1882,6 +2078,7 @@ void AssistantEngine::HandleAudioFinished(std::vector<int16_t> samples, bool dic
         }
         SubmitAsk(transcript);
     } else {
+        PlayOutcomeChimeAsync(true);
         std::lock_guard<std::mutex> lk(mu_);
         phase_ = AssistantPhase::Idle;
         if (wErr == L"too_quiet") lastReply_ = L"Mic was too quiet or muted — check microphone input.";
@@ -2008,6 +2205,7 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
     // 1. Instant local reflex check
     std::wstring reflexOut;
     if (TryLocalReflex(clean, reflexOut)) {
+        PlayOutcomeChimeAsync(false);
         {
             std::lock_guard<std::mutex> lk(mu_);
             phase_ = AssistantPhase::Idle;
@@ -2042,9 +2240,10 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
         if (isCoach) {
             sysPrompt = L"You are Nūs-style speaking coach inside FluidicIsland. Reply concisely in format:\nSTRENGTH|<one exact thing the speaker did well>\nTIP|<one practical suggestion for next try>\n<short conversational prompt>";
         } else if (handsOn) {
-            sysPrompt = L"You are FluidicIsland AI assistant with desktop Hands enabled. Answer concisely in 1-3 short sentences. "
-                        L"ONLY if the user clearly wants desktop automation (opening/typing/clicking), append step lines at the end:\n"
-                        L"ACTION|open|<app or https url>\nACTION|type|<text>|<target_label>\nACTION|key|<ENTER|TAB|CTRL+T|CTRL+V>";
+            sysPrompt = L"You are FluidicIsland desktop assistant with Windows Hands automation active. You CAN open apps, browsers, and websites! "
+                        L"NEVER say you cannot open apps/browsers/websites. Reply in 1 short sentence, and if the user wants any app, browser, search, or website opened, append ACTION lines:\n"
+                        L"ACTION|open|<app.exe or https url>|<optional url or arg>\n"
+                        L"ACTION|key|<ENTER|TAB|CTRL+T|CTRL+V>";
         } else {
             sysPrompt = L"You are FluidicIsland AI, a crisp local-first Windows assistant. Use the supplied Vault/Deadline context when relevant. Reply concisely in 2-4 crisp sentences.";
         }
@@ -2104,6 +2303,8 @@ void AssistantEngine::SubmitAsk(const std::wstring& text) {
             std::lock_guard<std::mutex> lk(mu_);
             RunHandsPlanLocked(std::move(steps), 0);
         } else {
+            bool looksRefusal = (!ok) || (displayReply.find(L"cannot ") != std::wstring::npos && displayReply.find(L"cannot directly") != std::wstring::npos);
+            PlayOutcomeChimeAsync(looksRefusal);
             if (ok && voiceReply_) SpeakTextAsync(displayReply);
         }
         NotifyChanged();
@@ -2329,8 +2530,9 @@ bool AssistantEngine::IsDangerousHandsStep(const HandsStep& st, std::wstring& ou
 
 bool AssistantEngine::ExecuteSingleHandsStep(const HandsStep& st) {
     if (st.kind == L"open") {
-        ShellExecuteW(nullptr, L"open", st.arg1.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        Sleep(450);
+        std::wstring hint = (st.arg1.rfind(L"http", 0) == 0) ? L"browser" : fs::path(st.arg1).stem().wstring();
+        LaunchTargetToFront(st.arg1, hint, st.arg2);
+        Sleep(350);
         return true;
     }
     if (st.kind == L"type") {
@@ -2373,6 +2575,7 @@ void AssistantEngine::RunHandsPlanLocked(std::vector<HandsStep> steps, size_t st
                     phase_ = AssistantPhase::Idle;
                     lastAction_ = L"Hands finished";
                     if (overlay_) overlay_->SetHandsGlow(false);
+                    PlayOutcomeChimeAsync(false);
                     break;
                 }
                 step = pendingHandsSteps_[pendingHandsIdx_];

@@ -52,8 +52,8 @@ struct AssistantSnapshot {
     AiProvider provider = AiProvider::Gemini;
     std::wstring modelName;
     bool hasKey = false;
-    bool handsEnabled = false;
-    bool voiceReply = true;
+    bool handsEnabled = true;
+    bool voiceReply = false;
     float voiceLevel = 0.0f;
     std::wstring lastPrompt;
     std::wstring lastReply;
@@ -158,8 +158,8 @@ private:
     AiProvider provider_ = AiProvider::Gemini;
     std::wstring modelName_ = L"gemini-2.5-flash-lite";
     std::wstring apiKey_;
-    bool handsEnabled_ = false;
-    bool voiceReply_ = true;
+    bool handsEnabled_ = true;
+    bool voiceReply_ = false;
     AssistantPhase phase_ = AssistantPhase::Idle;
     float voiceLevel_ = 0.0f;
     std::wstring lastPrompt_;
