@@ -25,7 +25,7 @@ public:
 
 private:
     void ShowToast(const std::wstring& msg);
-    void SyncAutostartRegistry(bool enable);
+    void SyncAutostartRegistry(bool enable, bool force = false);
     void InitTrayIcon();
     void RemoveTrayIcon();
     void ShowTrayMenu();

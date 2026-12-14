@@ -50,3 +50,10 @@ Name: "{autodesktop}\PulseIsland"; Filename: "{app}\{#MyAppExeName}"; Tasks: des
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""PulseIsland"" /F"; Flags: runhidden
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "PulseIsland"; Flags: deletevalue uninsdeletevalue
+Root: HKCU; Subkey: "Software\PulseIsland"; Flags: uninsdeletekey
