@@ -542,7 +542,7 @@ bool NusWhisper::TranscribePcm16(const std::vector<int16_t>& pcm, bool carefulMo
         outErr = L"too_short";
         return false;
     }
-    if (Rms16(pcm) < 120.0) {
+    if (Rms16(pcm) < 20.0) {
         outErr = L"too_quiet";
         return false;
     }

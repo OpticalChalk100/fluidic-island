@@ -132,7 +132,7 @@ private:
     void SaveSecretConfig();
 
     static bool StartWaveCapture(AssistantEngine* self);
-    void WaveCaptureLoop(HANDLE ev, HWAVEIN hwi);
+    void WasapiCaptureThread();
     void HandleAudioFinished(std::vector<int16_t> samples, bool dictationMode);
 
     bool CallAiTextOrVision(const std::wstring& systemPrompt, const std::wstring& userPrompt,
@@ -180,15 +180,12 @@ private:
     // Speaking coach
     CoachState coach_;
 
-    // Audio capture state
-    void* waveIn_ = nullptr;
-    HANDLE waveEv_ = nullptr;
+    // Audio capture state (WASAPI Shared Mode 16kHz Mono + waveIn fallback)
+    HANDLE waveStopEv_ = nullptr;
     HANDLE waveThread_ = nullptr;
     bool capturing_ = false;
     bool captureDictation_ = false;
     std::mutex audioMu_;
     std::vector<int16_t> pcmSamples_;
-    std::vector<uint8_t> waveHeaders_[4];
-    std::vector<int16_t> waveBufs_[4];
     volatile bool shuttingDown_ = false;
 };
