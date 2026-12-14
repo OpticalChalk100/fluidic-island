@@ -17,8 +17,13 @@ namespace fs = std::filesystem;
 namespace {
 
 // Explicit SAPI GUIDs so MinGW links cleanly without extra SDK import libs
-const CLSID kClsidSpVoice = {0x96749377, 0x3391, 0x11D2, {0x9E, 0xE3, 0x00, 0xC0, 0x4F, 0x79, 0x73, 0x96}};
-const IID kIidISpVoice = {0x6C44DF74, 0x72B9, 0x4992, {0xA1, 0xEC, 0xEF, 0x99, 0x6E, 0x04, 0x22, 0xD4}};
+const CLSID kClsidSpVoice        = {0x96749377, 0x3391, 0x11D2, {0x9E, 0xE3, 0x00, 0xC0, 0x4F, 0x79, 0x73, 0x96}};
+const IID   kIidISpVoice         = {0x6C44DF74, 0x72B9, 0x4992, {0xA1, 0xEC, 0xEF, 0x99, 0x6E, 0x04, 0x22, 0xD4}};
+const CLSID kClsidInprocReco     = {0x41B89B6B, 0x9399, 0x11D2, {0x96, 0x23, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28}};
+const IID   kIidISpRecognizer    = {0xC2B5F241, 0xDAA0, 0x4507, {0x9E, 0x16, 0x5A, 0x1E, 0xAA, 0x2B, 0x7A, 0x5C}};
+const CLSID kClsidSpStream       = {0x715D9C59, 0x4442, 0x11D2, {0x96, 0x05, 0x00, 0xC0, 0x4F, 0x8E, 0xE6, 0x28}};
+const IID   kIidISpStream        = {0x12E3CCA9, 0x7518, 0x44C5, {0xA5, 0xE7, 0xBA, 0x5A, 0x79, 0xCB, 0x92, 0x9E}};
+const GUID  kSpdfIdWaveFormatEx  = {0xC31ADBAE, 0x527F, 0x4FF5, {0xA2, 0x30, 0xF6, 0x2B, 0xB6, 0x1F, 0xF7, 0x0C}};
 
 std::wstring ToLowerW(const std::wstring& s) {
     std::wstring o = s;
@@ -31,6 +36,81 @@ std::wstring TrimW(const std::wstring& s) {
     if (a == std::wstring::npos) return {};
     size_t b = s.find_last_not_of(L" \t\r\n");
     return s.substr(a, b - a + 1);
+}
+
+bool SapiTranscribeWavOffline(const std::vector<uint8_t>& wavBytes, std::wstring& outText) {
+    outText.clear();
+    if (wavBytes.size() <= 44) return false;
+
+    wchar_t tmpDir[MAX_PATH]{}, tmpWav[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmpDir);
+    swprintf_s(tmpWav, L"%sfi_stt_%llu.wav", tmpDir, GetTickCount64());
+    {
+        std::ofstream wf(fs::path(tmpWav), std::ios::binary | std::ios::trunc);
+        if (!wf) return false;
+        wf.write(reinterpret_cast<const char*>(wavBytes.data()), static_cast<std::streamsize>(wavBytes.size()));
+    }
+
+    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool ok = false;
+    {
+        ComPtr<ISpRecognizer> rec;
+        ComPtr<ISpStream> stm;
+        ComPtr<ISpRecoContext> ctx;
+        ComPtr<ISpRecoGrammar> gram;
+        WAVEFORMATEX wfx{};
+        wfx.wFormatTag = WAVE_FORMAT_PCM;
+        wfx.nChannels = 1;
+        wfx.nSamplesPerSec = 16000;
+        wfx.wBitsPerSample = 16;
+        wfx.nBlockAlign = 2;
+        wfx.nAvgBytesPerSec = 32000;
+
+        if (SUCCEEDED(CoCreateInstance(kClsidInprocReco, nullptr, CLSCTX_ALL, kIidISpRecognizer, reinterpret_cast<void**>(rec.Put()))) && rec &&
+            SUCCEEDED(CoCreateInstance(kClsidSpStream, nullptr, CLSCTX_ALL, kIidISpStream, reinterpret_cast<void**>(stm.Put()))) && stm &&
+            SUCCEEDED(stm->BindToFile(tmpWav, SPFM_OPEN_READONLY, &kSpdfIdWaveFormatEx, &wfx, 0)) &&
+            SUCCEEDED(rec->SetInput(stm.Get(), TRUE)) &&
+            SUCCEEDED(rec->CreateRecoContext(ctx.Put())) && ctx &&
+            SUCCEEDED(ctx->SetInterest(SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM),
+                                       SPFEI(SPEI_RECOGNITION) | SPFEI(SPEI_END_SR_STREAM))) &&
+            SUCCEEDED(ctx->CreateGrammar(1, gram.Put())) && gram &&
+            SUCCEEDED(gram->LoadDictation(nullptr, SPLO_STATIC)) &&
+            SUCCEEDED(gram->SetDictationState(SPRS_ACTIVE))) {
+
+            std::wstring combined;
+            DWORD startMs = GetTickCount();
+            bool done = false;
+            while (!done && (GetTickCount() - startMs) < 6000) {
+                ctx->WaitForNotifyEvent(1500);
+                SPEVENT ev{};
+                ULONG fetched = 0;
+                while (ctx->GetEvents(1, &ev, &fetched) == S_OK && fetched > 0) {
+                    if (ev.eEventId == SPEI_RECOGNITION && ev.lParam) {
+                        ISpRecoResult* res = reinterpret_cast<ISpRecoResult*>(ev.lParam);
+                        LPWSTR txt = nullptr;
+                        if (SUCCEEDED(res->GetText(SP_GETWHOLEPHRASE, SP_GETWHOLEPHRASE, TRUE, &txt, nullptr)) && txt) {
+                            if (!combined.empty()) combined += L" ";
+                            combined += txt;
+                            CoTaskMemFree(txt);
+                        }
+                    } else if (ev.eEventId == SPEI_END_SR_STREAM) {
+                        done = true;
+                    }
+                    if ((ev.elParamType == SPET_LPARAM_IS_OBJECT || ev.elParamType == SPET_LPARAM_IS_POINTER) && ev.lParam) {
+                        if (ev.elParamType == SPET_LPARAM_IS_OBJECT) reinterpret_cast<IUnknown*>(ev.lParam)->Release();
+                        else CoTaskMemFree(reinterpret_cast<void*>(ev.lParam));
+                    }
+                }
+            }
+            outText = TrimW(combined);
+            ok = !outText.empty();
+            gram->SetDictationState(SPRS_INACTIVE);
+            stm->Close();
+        }
+    }
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+    DeleteFileW(tmpWav);
+    return ok;
 }
 
 std::string Base64Encode(const uint8_t* data, size_t len) {
@@ -764,7 +844,9 @@ void AssistantEngine::ToggleVoiceAsk() {
     if (StartWaveCapture(this)) {
         std::lock_guard<std::mutex> lk(mu_);
         phase_ = AssistantPhase::Listening;
-        lastAction_ = L"Listening... (click Mic or Ctrl+Alt+V to send)";
+        lastPrompt_ = L"Voice Mic Active";
+        lastReply_ = L"Listening... speak your command, then click 'Send Mic' or press Ctrl+Alt+V.";
+        lastAction_ = L"Listening... (click Send Mic or Ctrl+Alt+V)";
         if (cb_.showToast) cb_.showToast(L"Listening...");
     } else {
         if (cb_.showToast) cb_.showToast(L"No microphone detected");
@@ -866,10 +948,13 @@ void AssistantEngine::HandleAudioFinished(std::vector<uint8_t> wavBytes, bool di
             std::string t8;
             ok = HttpPostMultipartAudioOpenAI(key, wavBytes, t8);
             transcript = TrimW(Utf8ToWide(t8));
-        } else {
+        } else if (prv == AiProvider::Gemini && !key.empty()) {
             ok = CallAiTextOrVision(L"You are a verbatim speech-to-text transcriber. Output ONLY the exact spoken words cleanly punctuated, with no commentary or quotes.",
                                     L"Transcribe the audio.", nullptr, nullptr, &wavBytes, "audio/wav", transcript);
             transcript = TrimW(transcript);
+        }
+        if (!ok || transcript.empty()) {
+            ok = SapiTranscribeWavOffline(wavBytes, transcript);
         }
 
         {
@@ -887,7 +972,7 @@ void AssistantEngine::HandleAudioFinished(std::vector<uint8_t> wavBytes, bool di
                 if (cb_.showToast) cb_.showToast(L"Dictation ready (focus text box)");
             }
         } else {
-            if (cb_.showToast) cb_.showToast(L"Dictation needs Gemini/OpenAI key");
+            if (cb_.showToast) cb_.showToast(L"No speech heard");
         }
         NotifyChanged();
         return;
@@ -901,7 +986,7 @@ void AssistantEngine::HandleAudioFinished(std::vector<uint8_t> wavBytes, bool di
     if (prv == AiProvider::OpenAI && !key.empty()) {
         std::string t8;
         if (HttpPostMultipartAudioOpenAI(key, wavBytes, t8)) transcript = TrimW(Utf8ToWide(t8));
-    } else {
+    } else if (prv == AiProvider::Gemini && !key.empty()) {
         std::wstring combined;
         if (CallAiTextOrVision(L"First line: TRANSCRIPT|<exact words spoken>. Second line onward: concise helpful answer (max 2 sentences). If Speaking Practice is active, reply: STRENGTH|<1 thing done well>\\nTIP|<1 short next-try tip>.",
                                coach_.active ? L"Speaking coach turn." : L"Respond to spoken request.",
@@ -946,12 +1031,37 @@ void AssistantEngine::HandleAudioFinished(std::vector<uint8_t> wavBytes, bool di
         }
     }
 
+    if (transcript.empty()) {
+        SapiTranscribeWavOffline(wavBytes, transcript);
+    }
+
     if (!transcript.empty()) {
+        std::wstring reflexOut;
+        if (TryLocalReflex(transcript, reflexOut)) {
+            std::lock_guard<std::mutex> lk(mu_);
+            phase_ = AssistantPhase::Idle;
+            lastPrompt_ = transcript;
+            lastReply_ = reflexOut;
+            lastAction_ = reflexOut;
+            if (vault_) vault_->AppendDiary(transcript, reflexOut);
+            NotifyChanged();
+            return;
+        }
+        if (key.empty() && prv != AiProvider::OllamaLocal) {
+            std::lock_guard<std::mutex> lk(mu_);
+            phase_ = AssistantPhase::Idle;
+            lastPrompt_ = transcript;
+            lastReply_ = L"Heard: \"" + transcript + L"\" — Paste a Gemini/OpenAI/Claude key in AI -> Setup & Keys for full AI answers.";
+            NotifyChanged();
+            return;
+        }
         SubmitAsk(transcript);
     } else {
         std::lock_guard<std::mutex> lk(mu_);
         phase_ = AssistantPhase::Idle;
-        lastReply_ = L"Voice failed — check API key in AI -> Setup.";
+        lastReply_ = key.empty()
+            ? L"No speech heard offline. Try speaking clearly (e.g. 'open downloads'), or paste an API key in AI -> Setup & Keys."
+            : L"Voice request failed — check your internet connection or API key in AI -> Setup & Keys.";
         NotifyChanged();
     }
 }
