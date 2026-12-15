@@ -323,6 +323,9 @@ std::wstring NusWhisper::CleanTranscript(const std::wstring& raw, double audioMs
     }
     collapsed = TrimW(collapsed);
     collapsed = DropRepeatedSentences(CollapseLoops(collapsed));
+    int alnumCnt = 0;
+    for (wchar_t c : collapsed) if (iswalnum(c)) alnumCnt++;
+    if (alnumCnt < 2) return {};
     if (audioMs > 0.0 && !Plausible(collapsed, audioMs)) return {};
     return (collapsed.size() > 1) ? collapsed : std::wstring{};
 }

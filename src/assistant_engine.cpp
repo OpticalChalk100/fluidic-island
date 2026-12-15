@@ -491,7 +491,7 @@ void LaunchTargetToFront(const std::wstring& cmd, const std::wstring& focusHint,
             PROCESS_INFORMATION pi{};
             std::vector<wchar_t> buf(cmdLine.begin(), cmdLine.end());
             buf.push_back(L'\0');
-            if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+            if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi)) {
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
                 launchedDirect = true;
@@ -923,33 +923,6 @@ void ResolveAndOpenYoutubeVideoAsync(std::wstring query, std::wstring browserExe
 void PlayInSpotifyAsync(std::wstring query, bool /*autoPlay*/) {
     std::wstring encoded = UrlEncodeW(query);
     LaunchTargetToFront(L"spotify:search:" + encoded, L"spotify");
-}
-
-std::wstring GetEndpointFriendlyName(IMMDevice* dev) {
-    std::wstring name;
-    if (!dev) return name;
-    ComPtr<IPropertyStore> ps;
-    static const PROPERTYKEY kFriendly = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
-    if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, ps.Put())) && ps) {
-        PROPVARIANT pv;
-        PropVariantInit(&pv);
-        if (SUCCEEDED(ps->GetValue(kFriendly, &pv))) {
-            if (pv.vt == VT_LPWSTR && pv.pwszVal) name = pv.pwszVal;
-            PropVariantClear(&pv);
-        }
-    }
-    return name;
-}
-
-bool IsBluetoothHeadsetMicName(const std::wstring& n) {
-    std::wstring l = ToLowerW(n);
-    return l.find(L"hands-free") != std::wstring::npos ||
-           l.find(L"bluetooth")  != std::wstring::npos ||
-           l.find(L"hfp")        != std::wstring::npos ||
-           l.find(L"headset")    != std::wstring::npos ||
-           l.find(L"buds")       != std::wstring::npos ||
-           l.find(L"airpods")    != std::wstring::npos ||
-           l.find(L"oppo")       != std::wstring::npos;
 }
 
 } // namespace
@@ -1752,29 +1725,6 @@ void AssistantEngine::WasapiCaptureThread() {
             if (FAILED(en->GetDefaultAudioEndpoint(eCapture, eConsole, dev.Put())) || !dev) {
                 en->GetDefaultAudioEndpoint(eCapture, eCommunications, dev.Put());
             }
-            // Prevent Bluetooth earbuds (OPPO Enco Buds etc.) from dropping A2DP stereo into 3-4s HFP call mode when a built-in laptop mic array is available!
-            if (dev && IsBluetoothHeadsetMicName(GetEndpointFriendlyName(dev.Get()))) {
-                ComPtr<IMMDeviceCollection> col;
-                if (SUCCEEDED(en->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, col.Put())) && col) {
-                    UINT cnt = 0;
-                    col->GetCount(&cnt);
-                    ComPtr<IMMDevice> localBest;
-                    for (UINT i = 0; i < cnt; ++i) {
-                        ComPtr<IMMDevice> cand;
-                        if (SUCCEEDED(col->Item(i, cand.Put())) && cand) {
-                            std::wstring nm = GetEndpointFriendlyName(cand.Get());
-                            std::wstring low = ToLowerW(nm);
-                            if (IsBluetoothHeadsetMicName(nm) || low.find(L"stereo mix") != std::wstring::npos) continue;
-                            if (low.find(L"array") != std::wstring::npos || low.find(L"intel") != std::wstring::npos || low.find(L"realtek") != std::wstring::npos) {
-                                localBest = std::move(cand);
-                                break;
-                            }
-                            if (!localBest) localBest = std::move(cand);
-                        }
-                    }
-                    if (localBest) dev = std::move(localBest);
-                }
-            }
             if (dev) {
                 ComPtr<IAudioClient> ac;
                 if (SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(ac.Put()))) && ac) {
@@ -1915,14 +1865,25 @@ void AssistantEngine::StopAudioCaptureAndRun(bool cancel) {
         return;
     }
 
-    // Gentle auto-gain boost so quiet Bluetooth HFP (-37dB) & laptop mic arrays feed Whisper clearly
+    // Auto-gain boost for quiet mics (e.g. -37dB Bluetooth HFP) while rejecting dead/muted mics (< peak 85)
     int16_t peak = 0;
     for (int16_t v : samples) {
         int16_t av = (v < 0) ? (v == -32768 ? 32767 : -v) : v;
         if (av > peak) peak = av;
     }
-    if (peak > 15 && peak < 14000) {
-        float gain = std::min(32.0f, 18000.0f / static_cast<float>(peak));
+    if (peak < 85) {
+        PlayOutcomeChimeAsync(true);
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            phase_ = AssistantPhase::Idle;
+            lastReply_ = L"Mic muted or too quiet — check input device or earbuds.";
+            lastAction_ = L"No clear mic input";
+        }
+        NotifyChanged();
+        return;
+    }
+    if (peak < 14000) {
+        float gain = std::min(16.0f, 18000.0f / static_cast<float>(peak));
         for (auto& v : samples) {
             int32_t scaled = static_cast<int32_t>(std::lround(v * gain));
             v = static_cast<int16_t>(std::clamp(scaled, -32767, 32767));
