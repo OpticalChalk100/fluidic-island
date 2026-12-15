@@ -1315,6 +1315,9 @@ void IslandRenderer::Render(const RenderModel& m) {
                             }
                         }
                     }
+                    if (pal.isGlass) {
+                        DrawWaveGlass(m, box);
+                    }
                     dc_->PopLayer();
                 } else {
                     FillLinearGradientGeometry(bodyGeo.Get(), box, pal.bgTop, pal.bgMid, pal.bgBot);
@@ -1393,6 +1396,9 @@ void IslandRenderer::Render(const RenderModel& m) {
                                 dc_->FillRectangle(sheenR, sgb.Get());
                             }
                         }
+                    }
+                    if (pal.isGlass) {
+                        DrawWaveGlass(m, box);
                     }
                     dc_->PopLayer();
                 } else {
@@ -1538,6 +1544,112 @@ void IslandRenderer::Render(const RenderModel& m) {
     BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(hwnd_, nullptr, &dstPt, &sz, memDc_, &srcPt, 0, &bf, ULW_ALPHA);
 }
+void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
+{
+    if (!dc_ || !d2dFactory_) return;
+
+    const float sw = box.right - box.left;
+    const float sh = box.bottom - box.top;
+    if (sw <= 4.0f || sh <= 4.0f) return;
+
+    // Phase-synced absolute time (same source as FluidicWall taskbar waves)
+    const float animSec = (float)GetTickCount64() * 0.001f;
+
+    // Beat-reactive swell
+    float beatPulse = 1.0f + std::clamp(m.media.beatEnergy * 0.65f, 0.0f, 0.48f);
+
+    const ThemePalette& pal = smoothPal_;
+    D2D1_COLOR_F baseCol = pal.accent;
+    D2D1_COLOR_F colL = LerpCol(baseCol, {1.0f, 1.0f, 1.0f, 1.0f}, 0.14f);
+    D2D1_COLOR_F colR = LerpCol(baseCol, {0.94f, 0.98f, 1.0f, 1.0f}, 0.22f);
+
+    auto drawWaveRibbon = [&](float baseFrac, float ampFrac, float cycles, float speed, float phaseOffset,
+                              bool reverseSpec, float specRiseFrac,
+                              D2D1_COLOR_F colL, D2D1_COLOR_F colR, float fillAlpha, float crestAlpha) {
+        ComPtr<ID2D1PathGeometry> waveFill, waveCrest;
+        ComPtr<ID2D1GeometrySink> fSink, cSink;
+        if (FAILED(d2dFactory_->CreatePathGeometry(waveFill.Put())) || FAILED(waveFill->Open(fSink.Put())) ||
+            FAILED(d2dFactory_->CreatePathGeometry(waveCrest.Put())) || FAILED(waveCrest->Open(cSink.Put())))
+            return;
+
+        const int segs = 40;
+        std::vector<D2D1_POINT_2F> pts(static_cast<size_t>(segs) + 1);
+        for (int i = 0; i <= segs; i++) {
+            float t = static_cast<float>(i) / static_cast<float>(segs);
+            float ang = t * cycles * 6.2831853f + animSec * speed + phaseOffset;
+            float calmOff = std::sin(ang) * (sh * ampFrac) +
+                            std::cos(ang * 0.50f - animSec * speed * 0.38f) * (sh * ampFrac * 0.30f);
+            float calmCoord = sh * baseFrac + calmOff;
+
+            float coord = calmCoord;
+            float sb = 0.0f;
+            if (m.media.hasSession && m.media.isPlaying) {
+                float pos = std::clamp(reverseSpec ? (1.0f - t) : t, 0.0f, 1.0f) * 5.0f;
+                int i0 = std::clamp(static_cast<int>(pos), 0, 5);
+                int i1 = std::min(5, i0 + 1);
+                float f = pos - static_cast<float>(i0);
+                float s = 0.5f - 0.5f * std::cos(f * 3.14159265f);
+                sb = std::clamp(m.media.spectrum[i0] + (m.media.spectrum[i1] - m.media.spectrum[i0]) * s, 0.0f, 1.0f);
+            }
+            float activeCoord = sh * (baseFrac + 0.20f) - sb * (sh * specRiseFrac * 0.85f);
+            coord = calmCoord + (activeCoord - calmCoord) * std::clamp(sb * 0.7f, 0.0f, 1.0f);
+
+            pts[i] = D2D1_POINT_2F{box.left + t * sw, box.top + coord};
+        }
+
+        fSink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+        cSink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+        for (int i = 0; i < segs; i++) {
+            const D2D1_POINT_2F& p0 = pts[std::max(0, i - 1)];
+            const D2D1_POINT_2F& p1 = pts[i];
+            const D2D1_POINT_2F& p2 = pts[i + 1];
+            const D2D1_POINT_2F& p3 = pts[std::min(segs, i + 2)];
+            D2D1_POINT_2F cp1{p1.x + (p2.x - p0.x) / 6.0f, p1.y + (p2.y - p0.y) / 6.0f};
+            D2D1_POINT_2F cp2{p2.x - (p3.x - p1.x) / 6.0f, p2.y - (p3.y - p1.y) / 6.0f};
+            D2D1_BEZIER_SEGMENT bez = D2D1::BezierSegment(cp1, cp2, p2);
+            fSink->AddBezier(bez);
+            cSink->AddBezier(bez);
+        }
+        fSink->AddLine({box.right + 2.0f, box.bottom + 2.0f});
+        fSink->AddLine({box.left - 2.0f, box.bottom + 2.0f});
+        fSink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        cSink->EndFigure(D2D1_FIGURE_END_OPEN);
+        fSink->Close();
+        cSink->Close();
+
+        float effFill = fillAlpha;
+        float effCrest = crestAlpha;
+        float scaledOp = std::max(0.68f, 1.0f);
+        D2D1_COLOR_F cA = {colL.r, colL.g, colL.b, std::clamp(effFill * scaledOp, 0.10f, 0.60f)};
+        D2D1_COLOR_F cB = {colR.r, colR.g, colR.b, std::clamp(effFill * 0.90f * scaledOp, 0.08f, 0.56f)};
+        D2D1_GRADIENT_STOP wStops[2] = {{0.0f, cA}, {1.0f, cB}};
+        ComPtr<ID2D1GradientStopCollection> wSc;
+        if (SUCCEEDED(dc_->CreateGradientStopCollection(wStops, 2, wSc.Put()))) {
+            ComPtr<ID2D1LinearGradientBrush> wBr;
+            D2D1_POINT_2F g0 = {box.left, box.top};
+            D2D1_POINT_2F g1 = {box.right, box.top};
+            if (SUCCEEDED(dc_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(g0, g1), wSc.Get(), wBr.Put()))) {
+                dc_->FillGeometry(waveFill.Get(), wBr.Get());
+            }
+        }
+        if (effCrest > 0.01f) {
+            D2D1_COLOR_F midCol = LerpCol(colL, colR, 0.5f);
+            brush_->SetColor(D2D1::ColorF(midCol.r, midCol.g, midCol.b, std::clamp(effCrest * 0.42f * scaledOp, 0.10f, 0.44f)));
+            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 3.4f);
+            D2D1_COLOR_F hiCol = LerpCol(midCol, {0.98f, 0.99f, 1.0f, 1.0f}, 0.56f);
+            brush_->SetColor(D2D1::ColorF(hiCol.r, hiCol.g, hiCol.b, std::clamp(effCrest * 0.82f * scaledOp, 0.20f, 0.78f)));
+            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 1.5f);
+        }
+    };
+
+    // Sweeping low-frequency silk waves — identical frequencies/speeds/phases as FluidicWall taskbar
+    drawWaveRibbon(0.56f, 0.15f * beatPulse, 1.75f, 1.45f, 0.0f, false, 0.58f, colL, colR, 0.34f, 0.50f);
+    drawWaveRibbon(0.46f, 0.13f * beatPulse, 2.35f, -1.12f, 1.7f, true, 0.48f, colR, colL, 0.24f, 0.38f);
+    drawWaveRibbon(0.51f, 0.10f * beatPulse, 3.10f, 1.85f, 3.2f, false, 0.42f,
+                   LerpCol(colL, {1.0f, 1.0f, 1.0f, 1.0f}, 0.28f),
+                   LerpCol(colR, {1.0f, 1.0f, 1.0f, 1.0f}, 0.28f), 0.16f, 0.30f);
+}
+
 
 void IslandRenderer::DrawTuckedSliver(const RenderModel& m, const D2D1_RECT_F& pill) {
     AddHit(pill, HitAction::ToggleExpand, 0);

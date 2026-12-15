@@ -936,7 +936,7 @@ void FluidicIslandApp::Tick() {
     float dt = std::chrono::duration<float>(now - lastFrame_).count();
     lastFrame_ = now;
     dt = std::clamp(dt, 0.001f, 0.05f);
-    animTimeSec_ += dt;
+    animTimeSec_ = (double)GetTickCount64() * 0.001;
 
     if (timer_.running) {
         if (timer_.stopwatch) {

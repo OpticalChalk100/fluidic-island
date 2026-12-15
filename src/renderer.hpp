@@ -278,6 +278,7 @@ private:
     void DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill);
     void DrawTuckedSliver(const RenderModel& m, const D2D1_RECT_F& pill);
     void DrawStrip(const RenderModel& m, const D2D1_RECT_F& pill);
+    void DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box);
     void DrawExpanded(const RenderModel& m, const D2D1_RECT_F& panel);
     void DrawNowTab(const RenderModel& m, const D2D1_RECT_F& body);
     void DrawMediaTab(const RenderModel& m, const D2D1_RECT_F& body);
