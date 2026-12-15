@@ -349,6 +349,20 @@ private:
     ComPtr<ID2D1Layer> contentLayer_;
 
     mutable bool hasSmoothPal_ = false;
+    // Cached wave-glass gradient resources, recreated only when the glass box
+    // size changes (not every frame) to avoid D2D resource churn on the
+    // software render target. This keeps the island waves in sync with the
+    // taskbar without the per-frame lag.
+    struct WaveRibbonCache {
+        ComPtr<ID2D1GradientStopCollection> stops;
+        ComPtr<ID2D1LinearGradientBrush> brush;
+        D2D1_RECT_F box{};
+        D2D1_COLOR_F colL{};
+        D2D1_COLOR_F colR{};
+        float fillAlpha = 0.0f;
+        bool ready = false;
+    };
+    WaveRibbonCache waveCache_[3];
     mutable ThemePalette smoothPal_{};
     mutable D2D1_COLOR_F smoothAccent_{0.35f, 0.80f, 1.00f, 1.0f};
     mutable float eqBars_[6] = {0.2f, 0.4f, 0.3f, 0.5f, 0.25f, 0.35f};

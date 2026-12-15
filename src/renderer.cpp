@@ -1563,9 +1563,21 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     D2D1_COLOR_F colL = LerpCol(baseCol, {1.0f, 1.0f, 1.0f, 1.0f}, 0.14f);
     D2D1_COLOR_F colR = LerpCol(baseCol, {0.94f, 0.98f, 1.0f, 1.0f}, 0.22f);
 
+    // Wave ribbon definitions: {baseFrac, ampFrac, cycles, speed, phaseOffset, reverseSpec, specRiseFrac, fillAlpha, crestAlpha}
+    struct RibbonDef {
+        float baseFrac, ampFrac, cycles, speed, phaseOffset;
+        bool reverseSpec;
+        float specRiseFrac, fillAlpha, crestAlpha;
+    };
+    RibbonDef ribbons[3] = {
+        {0.56f, 0.15f * beatPulse, 1.75f, 1.45f, 0.0f, false, 0.58f, 0.34f, 0.50f},
+        {0.46f, 0.13f * beatPulse, 2.35f, -1.12f, 1.7f, true, 0.48f, 0.24f, 0.38f},
+        {0.51f, 0.10f * beatPulse, 3.10f, 1.85f, 3.2f, false, 0.42f, 0.16f, 0.30f},
+    };
+
     auto drawWaveRibbon = [&](float baseFrac, float ampFrac, float cycles, float speed, float phaseOffset,
                               bool reverseSpec, float specRiseFrac,
-                              D2D1_COLOR_F colL, D2D1_COLOR_F colR, float fillAlpha, float crestAlpha) {
+                              int idx, D2D1_COLOR_F colL, D2D1_COLOR_F colR, float fillAlpha, float crestAlpha) {
         ComPtr<ID2D1PathGeometry> waveFill, waveCrest;
         ComPtr<ID2D1GeometrySink> fSink, cSink;
         if (FAILED(d2dFactory_->CreatePathGeometry(waveFill.Put())) || FAILED(waveFill->Open(fSink.Put())) ||
@@ -1620,18 +1632,46 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
         float effFill = fillAlpha;
         float effCrest = crestAlpha;
         float scaledOp = std::max(0.68f, 1.0f);
-        D2D1_COLOR_F cA = {colL.r, colL.g, colL.b, std::clamp(effFill * scaledOp, 0.10f, 0.60f)};
-        D2D1_COLOR_F cB = {colR.r, colR.g, colR.b, std::clamp(effFill * 0.90f * scaledOp, 0.08f, 0.56f)};
-        D2D1_GRADIENT_STOP wStops[2] = {{0.0f, cA}, {1.0f, cB}};
-        ComPtr<ID2D1GradientStopCollection> wSc;
-        if (SUCCEEDED(dc_->CreateGradientStopCollection(wStops, 2, wSc.Put()))) {
-            ComPtr<ID2D1LinearGradientBrush> wBr;
+
+        // Recreate cached gradient only when box size or colors change — not
+        // every frame. This is the key fix for the per-frame D2D resource churn
+        // that made the island waves laggy on the software render target.
+        WaveRibbonCache& cache = waveCache_[idx];
+        bool needRecreate = !cache.ready ||
+                            cache.box.left != box.left || cache.box.top != box.top ||
+                            cache.box.right != box.right || cache.box.bottom != box.bottom ||
+                            cache.colL.r != colL.r || cache.colL.g != colL.g || cache.colL.b != colL.b || cache.colL.a != colL.a ||
+                            cache.colR.r != colR.r || cache.colR.g != colR.g || cache.colR.b != colR.b || cache.colR.a != colR.a ||
+                            std::fabs(cache.fillAlpha - fillAlpha) > 0.001f;
+        if (needRecreate) {
+            cache.stops.Reset();
+            cache.brush.Reset();
+            D2D1_COLOR_F cA = {colL.r, colL.g, colL.b, std::clamp(effFill * scaledOp, 0.10f, 0.60f)};
+            D2D1_COLOR_F cB = {colR.r, colR.g, colR.b, std::clamp(effFill * 0.90f * scaledOp, 0.08f, 0.56f)};
+            D2D1_GRADIENT_STOP wStops[2] = {{0.0f, cA}, {1.0f, cB}};
+            if (FAILED(dc_->CreateGradientStopCollection(wStops, 2, cache.stops.Put()))) {
+                cache.ready = false;
+                return;
+            }
             D2D1_POINT_2F g0 = {box.left, box.top};
             D2D1_POINT_2F g1 = {box.right, box.top};
-            if (SUCCEEDED(dc_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(g0, g1), wSc.Get(), wBr.Put()))) {
-                dc_->FillGeometry(waveFill.Get(), wBr.Get());
+            if (FAILED(dc_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(g0, g1),
+                                                      cache.stops.Get(), cache.brush.Put()))) {
+                cache.stops.Reset();
+                cache.ready = false;
+                return;
             }
+            cache.box = box;
+            cache.colL = colL;
+            cache.colR = colR;
+            cache.fillAlpha = fillAlpha;
+            cache.ready = true;
         }
+
+        if (cache.brush) {
+            dc_->FillGeometry(waveFill.Get(), cache.brush.Get());
+        }
+
         if (effCrest > 0.01f) {
             D2D1_COLOR_F midCol = LerpCol(colL, colR, 0.5f);
             brush_->SetColor(D2D1::ColorF(midCol.r, midCol.g, midCol.b, std::clamp(effCrest * 0.42f * scaledOp, 0.10f, 0.44f)));
@@ -1643,11 +1683,16 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     };
 
     // Sweeping low-frequency silk waves — identical frequencies/speeds/phases as FluidicWall taskbar
-    drawWaveRibbon(0.56f, 0.15f * beatPulse, 1.75f, 1.45f, 0.0f, false, 0.58f, colL, colR, 0.34f, 0.50f);
-    drawWaveRibbon(0.46f, 0.13f * beatPulse, 2.35f, -1.12f, 1.7f, true, 0.48f, colR, colL, 0.24f, 0.38f);
-    drawWaveRibbon(0.51f, 0.10f * beatPulse, 3.10f, 1.85f, 3.2f, false, 0.42f,
-                   LerpCol(colL, {1.0f, 1.0f, 1.0f, 1.0f}, 0.28f),
-                   LerpCol(colR, {1.0f, 1.0f, 1.0f, 1.0f}, 0.28f), 0.16f, 0.30f);
+    drawWaveRibbon(ribbons[0].baseFrac, ribbons[0].ampFrac, ribbons[0].cycles, ribbons[0].speed,
+                   ribbons[0].phaseOffset, ribbons[0].reverseSpec, ribbons[0].specRiseFrac,
+                   0, colL, colR, ribbons[0].fillAlpha, ribbons[0].crestAlpha);
+    drawWaveRibbon(ribbons[1].baseFrac, ribbons[1].ampFrac, ribbons[1].cycles, ribbons[1].speed,
+                   ribbons[1].phaseOffset, ribbons[1].reverseSpec, ribbons[1].specRiseFrac,
+                   1, colR, colL, ribbons[1].fillAlpha, ribbons[1].crestAlpha);
+    drawWaveRibbon(ribbons[2].baseFrac, ribbons[2].ampFrac, ribbons[2].cycles, ribbons[2].speed,
+                   ribbons[2].phaseOffset, ribbons[2].reverseSpec, ribbons[2].specRiseFrac,
+                   2, LerpCol(colL, {1.0f, 1.0f, 1.0f, 1.0f}, 0.28f),
+                   LerpCol(colR, {1.0f, 1.0f, 1.0f, 1.0f}, 0.28f), ribbons[2].fillAlpha, ribbons[2].crestAlpha);
 }
 
 
