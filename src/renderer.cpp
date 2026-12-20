@@ -559,57 +559,61 @@ ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
     if (m.hasFluidicWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
         auto boostVibrant = [](D2D1_COLOR_F c) {
             float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
-            if (lum < 0.56f) {
-                float lift = std::clamp((0.58f - lum) * 0.85f, 0.20f, 0.48f);
+            float mx = std::max({c.r, c.g, c.b});
+            if (mx > 0.04f && lum < 0.56f) {
+                float k = std::min(1.85f, 0.58f / std::max(0.20f, lum));
+                c.r = std::min(1.0f, c.r * k);
+                c.g = std::min(1.0f, c.g * k);
+                c.b = std::min(1.0f, c.b * k);
+            }
+            lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+            if (lum < 0.42f) {
+                float lift = std::clamp((0.46f - lum) * 0.45f, 0.06f, 0.18f);
                 c = LerpCol(c, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), lift);
             }
-            float avg = (c.r + c.g + c.b) / 3.0f;
-            return D2D1::ColorF(
-                std::clamp(avg + (c.r - avg) * 1.18f, 0.0f, 1.0f),
-                std::clamp(avg + (c.g - avg) * 1.18f, 0.0f, 1.0f),
-                std::clamp(avg + (c.b - avg) * 1.18f, 0.0f, 1.0f),
-                c.a);
+            return c;
         };
 
         if (m.pulseWallStyle == 11) {
             D2D1_COLOR_F p = boostVibrant(m.pulseWallPrim);
             D2D1_COLOR_F s = boostVibrant(m.pulseWallSec);
             if (!pal.isLight) {
-                pal.bgTop = D2D1::ColorF(p.r * 0.46f, p.g * 0.46f, p.b * 0.50f, pal.bgTop.a);
-                pal.bgBot = D2D1::ColorF(s.r * 0.30f, s.g * 0.32f, s.b * 0.36f, pal.bgBot.a);
+                pal.bgTop = D2D1::ColorF(p.r * 0.34f, p.g * 0.34f, p.b * 0.38f, 0.90f);
+                pal.bgBot = D2D1::ColorF(s.r * 0.22f, s.g * 0.24f, s.b * 0.28f, 0.92f);
                 pal.bgMid = LerpCol(pal.bgTop, pal.bgBot, 0.50f);
-                pal.borderTop = WithAlpha(p, 0.94f);
-                pal.borderBot = WithAlpha(s, 0.66f);
+                pal.borderTop = WithAlpha(p, 0.96f);
+                pal.borderBot = WithAlpha(s, 0.78f);
                 pal.accent = p;
-                pal.accentGlow = WithAlpha(p, 0.50f);
-                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(p, 0.14f), 0.58f);
+                pal.accentGlow = WithAlpha(p, 0.24f);
+                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(p, 0.12f), 0.55f);
                 pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(p, 0.36f), 0.65f);
             } else {
                 pal.accent = D2D1::ColorF(p.r * 0.72f, p.g * 0.72f, p.b * 0.72f, 1.0f);
-                pal.accentGlow = WithAlpha(p, 0.32f);
+                pal.accentGlow = WithAlpha(p, 0.24f);
             }
         } else if (m.pulseWallStyle == 12) {
             D2D1_COLOR_F p = boostVibrant(m.pulseWallPrim);
             D2D1_COLOR_F s = boostVibrant(m.pulseWallSec);
             if (!pal.isLight) {
-                D2D1_COLOR_F baseGlassTop{0.055f, 0.075f, 0.115f, pal.bgTop.a};
-                D2D1_COLOR_F baseGlassBot{0.035f, 0.050f, 0.085f, pal.bgBot.a};
-                D2D1_COLOR_F deepTop{p.r * 0.52f, p.g * 0.52f, p.b * 0.56f, pal.bgTop.a};
-                D2D1_COLOR_F deepBot{s.r * 0.32f, s.g * 0.32f, s.b * 0.36f, pal.bgBot.a};
-                pal.bgTop = LerpCol(baseGlassTop, deepTop, 0.82f);
-                pal.bgBot = LerpCol(baseGlassBot, deepBot, 0.82f);
+                D2D1_COLOR_F baseGlassTop{0.035f, 0.048f, 0.080f, 0.92f};
+                D2D1_COLOR_F baseGlassBot{0.025f, 0.036f, 0.062f, 0.94f};
+                D2D1_COLOR_F deepTop{p.r * 0.34f, p.g * 0.34f, p.b * 0.34f, 0.92f};
+                D2D1_COLOR_F deepBot{s.r * 0.22f, s.g * 0.22f, s.b * 0.22f, 0.94f};
+                pal.bgTop = LerpCol(baseGlassTop, deepTop, 0.76f);
+                pal.bgBot = LerpCol(baseGlassBot, deepBot, 0.76f);
                 pal.bgMid = LerpCol(pal.bgTop, pal.bgBot, 0.50f);
-                D2D1_COLOR_F rimA = LerpCol(p, D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.16f);
-                D2D1_COLOR_F rimB = LerpCol(s, D2D1::ColorF(0.95f, 0.98f, 1.0f, 1.0f), 0.16f);
-                pal.borderTop = WithAlpha(rimA, 0.94f);
-                pal.borderBot = WithAlpha(rimB, 0.68f);
+                D2D1_COLOR_F rimA = LerpCol(p, D2D1::ColorF(0.96f, 0.98f, 1.0f, 1.0f), 0.10f);
+                D2D1_COLOR_F rimB = LerpCol(s, D2D1::ColorF(0.96f, 0.98f, 1.0f, 1.0f), 0.10f);
+                pal.borderTop = WithAlpha(rimA, 0.96f);
+                pal.borderBot = WithAlpha(rimB, 0.88f);
+                pal.specularTop = D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.13f);
                 pal.accent = p;
-                pal.accentGlow = WithAlpha(rimA, 0.52f);
-                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(rimA, 0.14f), 0.60f);
-                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(rimA, 0.36f), 0.65f);
+                pal.accentGlow = WithAlpha(rimA, 0.22f);
+                pal.cardBg = LerpCol(pal.cardBg, WithAlpha(rimA, 0.11f), 0.55f);
+                pal.cardBorder = LerpCol(pal.cardBorder, WithAlpha(rimA, 0.38f), 0.65f);
             } else {
                 pal.accent = D2D1::ColorF(p.r * 0.70f, p.g * 0.70f, p.b * 0.70f, 1.0f);
-                pal.accentGlow = WithAlpha(p, 0.32f);
+                pal.accentGlow = WithAlpha(p, 0.24f);
             }
         } else {
             struct PwSpec { D2D1_COLOR_F c0, c1, border, glow; };
@@ -1278,10 +1282,11 @@ void IslandRenderer::Render(const RenderModel& m) {
                     }
 
                     bool useLocalArt = !m.liveThemeSynced && m.media.hasSession && m.media.isMusic && hasArtAccent_ && m.media.isPlaying;
-                    float baseGlowAlpha = std::max(pal.accentGlow.a, pal.isLight ? 0.20f : 0.44f);
-                    float beatBoost = beatGlow * (pal.isLight ? 0.10f : 0.22f);
+                    float baseGlowAlpha = m.hasFluidicWallTheme ? std::min(pal.accentGlow.a, pal.isLight ? 0.16f : 0.22f)
+                                                                : std::max(pal.accentGlow.a, pal.isLight ? 0.18f : 0.30f);
+                    float beatBoost = beatGlow * (pal.isLight ? 0.08f : 0.12f);
                     D2D1_COLOR_F glowBase = useLocalArt ? artAccent_ : accent;
-                    D2D1_COLOR_F glowCol = WithAlpha(glowBase, std::min(0.75f, baseGlowAlpha + beatBoost));
+                    D2D1_COLOR_F glowCol = WithAlpha(glowBase, std::min(0.42f, baseGlowAlpha + beatBoost));
                     D2D1_GRADIENT_STOP gStops[2] = {{0.0f, glowCol}, {1.0f, WithAlpha(glowCol, 0.0f)}};
                     ComPtr<ID2D1GradientStopCollection> gc;
                     if (SUCCEEDED(dc_->CreateGradientStopCollection(gStops, 2, gc.Put()))) {
@@ -1361,10 +1366,11 @@ void IslandRenderer::Render(const RenderModel& m) {
                     FillLinearGradientGeometry(pillGeo.Get(), box, pal.bgTop, pal.bgMid, pal.bgBot);
 
                     bool useLocalArt = !m.liveThemeSynced && m.media.hasSession && m.media.isMusic && hasArtAccent_ && m.media.isPlaying;
-                    float baseGlowAlpha = std::max(pal.accentGlow.a, pal.isLight ? 0.20f : 0.44f);
-                    float beatBoost = beatGlow * (pal.isLight ? 0.10f : 0.22f);
+                    float baseGlowAlpha = m.hasFluidicWallTheme ? std::min(pal.accentGlow.a, pal.isLight ? 0.16f : 0.22f)
+                                                                : std::max(pal.accentGlow.a, pal.isLight ? 0.18f : 0.30f);
+                    float beatBoost = beatGlow * (pal.isLight ? 0.08f : 0.12f);
                     D2D1_COLOR_F glowBase = useLocalArt ? artAccent_ : accent;
-                    D2D1_COLOR_F glowCol = WithAlpha(glowBase, std::min(0.75f, baseGlowAlpha + beatBoost));
+                    D2D1_COLOR_F glowCol = WithAlpha(glowBase, std::min(0.42f, baseGlowAlpha + beatBoost));
                     D2D1_GRADIENT_STOP gStops[2] = {{0.0f, glowCol}, {1.0f, WithAlpha(glowCol, 0.0f)}};
                     ComPtr<ID2D1GradientStopCollection> gc;
                     if (SUCCEEDED(dc_->CreateGradientStopCollection(gStops, 2, gc.Put()))) {
@@ -1554,33 +1560,52 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
 
     const float animSec = static_cast<float>(std::fmod(static_cast<double>(GetTickCount64()) * 0.001, 43200.0));
     const float collapsedAmt = 1.0f - std::clamp(m.expandProgress, 0.0f, 1.0f);
-    const float visMul = 0.40f + 0.56f * collapsedAmt;
+    const float visMul = 0.36f + 0.64f * collapsedAmt;
 
     const float beat = m.hasSyncedWaves ? m.syncedBeat : m.media.beatEnergy;
     const float* spec = m.hasSyncedWaves ? m.syncedSpectrum : m.media.spectrum.data();
     const float mix = m.hasSyncedWaves ? std::clamp(m.syncedAudioBlend, 0.0f, 1.0f)
                                        : ((m.media.hasSession && m.media.isPlaying) ? 1.0f : 0.0f);
-    float beatPulse = 1.0f + std::clamp(beat * 0.55f, 0.0f, 0.42f);
+    float beatPulse = 1.0f + std::clamp(beat * 0.72f, 0.0f, 0.52f);
 
-    D2D1_COLOR_F colL = LerpCol(m.adaptiveAccent, {1.0f, 1.0f, 1.0f, 1.0f}, 0.04f);
-    D2D1_COLOR_F secCol = (m.adaptiveSecondary.a > 0.05f) ? m.adaptiveSecondary : smoothPal_.accent;
-    D2D1_COLOR_F colR = LerpCol(secCol, {0.96f, 0.99f, 1.0f, 1.0f}, 0.06f);
-    if (std::fabs(colL.r - colR.r) + std::fabs(colL.g - colR.g) + std::fabs(colL.b - colR.b) < 0.30f) {
-        colR = {std::min(1.0f, colL.g * 0.45f + 0.48f),
-                std::min(1.0f, colL.b * 0.55f + 0.42f),
-                std::min(1.0f, colL.r * 0.40f + 0.58f), 1.0f};
+    auto liftWaveCol = [](D2D1_COLOR_F c) {
+        float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+        float mx = std::max({c.r, c.g, c.b});
+        if (mx > 0.04f && lum < 0.56f) {
+            float k = std::min(1.85f, 0.58f / std::max(0.20f, lum));
+            c.r = std::min(1.0f, c.r * k);
+            c.g = std::min(1.0f, c.g * k);
+            c.b = std::min(1.0f, c.b * k);
+        }
+        lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+        if (lum < 0.42f) {
+            float lift = std::clamp((0.46f - lum) * 0.45f, 0.06f, 0.18f);
+            c = LerpCol(c, {1.0f, 1.0f, 1.0f, 1.0f}, lift);
+        }
+        return c;
+    };
+
+    D2D1_COLOR_F rimL = liftWaveCol(m.adaptiveAccent);
+    D2D1_COLOR_F secRaw = (m.adaptiveSecondary.a > 0.05f) ? m.adaptiveSecondary : smoothPal_.accent;
+    D2D1_COLOR_F rimR = liftWaveCol(secRaw);
+    if (std::fabs(rimL.r - rimR.r) + std::fabs(rimL.g - rimR.g) + std::fabs(rimL.b - rimR.b) < 0.30f) {
+        rimR = {std::min(1.0f, rimL.g * 0.45f + 0.48f),
+                std::min(1.0f, rimL.b * 0.55f + 0.42f),
+                std::min(1.0f, rimL.r * 0.40f + 0.58f), 1.0f};
     }
+    D2D1_COLOR_F colL = LerpCol(rimL, {1.0f, 1.0f, 1.0f, 1.0f}, 0.04f);
+    D2D1_COLOR_F colR = LerpCol(rimR, {0.96f, 0.99f, 1.0f, 1.0f}, 0.06f);
 
     struct RibbonDef {
         float baseFrac, ampFrac, cycles, speed, phaseOffset;
         bool reverseSpec;
         float specRiseFrac, fillAlpha, crestAlpha;
     };
-    float ampScale = 0.60f + 0.40f * collapsedAmt;
+    float ampScale = 0.58f + 0.42f * collapsedAmt;
     RibbonDef ribbons[3] = {
-        {0.58f + (1.0f - collapsedAmt) * 0.22f, 0.14f * ampScale * beatPulse, 1.75f, 1.45f, 0.0f, false, 0.54f * ampScale, 0.32f, 0.44f},
-        {0.48f + (1.0f - collapsedAmt) * 0.26f, 0.12f * ampScale * beatPulse, 2.35f, -1.12f, 1.7f, true, 0.44f * ampScale, 0.23f, 0.34f},
-        {0.53f + (1.0f - collapsedAmt) * 0.24f, 0.09f * ampScale * beatPulse, 3.10f, 1.85f, 3.2f, false, 0.38f * ampScale, 0.15f, 0.26f},
+        {0.46f + (1.0f - collapsedAmt) * 0.26f, 0.17f * ampScale * beatPulse, 1.75f, 1.45f, 0.0f, false, 0.62f * ampScale, 0.36f, 0.48f},
+        {0.36f + (1.0f - collapsedAmt) * 0.28f, 0.14f * ampScale * beatPulse, 2.35f, -1.12f, 1.7f, true, 0.52f * ampScale, 0.26f, 0.38f},
+        {0.41f + (1.0f - collapsedAmt) * 0.26f, 0.11f * ampScale * beatPulse, 3.10f, 1.85f, 3.2f, false, 0.46f * ampScale, 0.18f, 0.30f},
     };
 
     auto drawWaveRibbon = [&](float baseFrac, float ampFrac, float cycles, float speed, float phaseOffset,
@@ -1592,7 +1617,7 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
             FAILED(d2dFactory_->CreatePathGeometry(waveCrest.Put())) || FAILED(waveCrest->Open(cSink.Put())))
             return;
 
-        const int segs = 36;
+        const int segs = 32;
         std::vector<D2D1_POINT_2F> pts(static_cast<size_t>(segs) + 1);
         for (int i = 0; i <= segs; i++) {
             float t = static_cast<float>(i) / static_cast<float>(segs);
@@ -1609,10 +1634,11 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
                 float f = pos - static_cast<float>(i0);
                 float s = 0.5f - 0.5f * std::cos(f * 3.14159265f);
                 float sb = std::clamp(spec[i0] + (spec[i1] - spec[i0]) * s, 0.0f, 1.0f);
-                float activeCoord = sh * (baseFrac + 0.14f) - sb * (sh * specRiseFrac * 0.68f);
+                float specRipple = std::sin(t * 6.2831853f * 1.45f + animSec * (speed * 1.05f) + phaseOffset) * (sh * (0.025f + 0.045f * sb));
+                float activeCoord = sh * (baseFrac + 0.12f) - sb * (sh * specRiseFrac * 0.85f) + specRipple;
                 coord = calmCoord + (activeCoord - calmCoord) * mix;
             }
-            coord = std::clamp(coord, sh * 0.14f, sh * 0.96f);
+            coord = std::clamp(coord, sh * 0.08f, sh * 0.94f);
             pts[i] = D2D1_POINT_2F{box.left + t * sw, box.top + coord};
         }
 
@@ -1649,8 +1675,8 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
         if (needRecreate) {
             cache.stops.Reset();
             cache.brush.Reset();
-            D2D1_COLOR_F cA = {cL.r, cL.g, cL.b, std::clamp(effFill, 0.05f, 0.44f)};
-            D2D1_COLOR_F cB = {cR.r, cR.g, cR.b, std::clamp(effFill * 0.90f, 0.04f, 0.40f)};
+            D2D1_COLOR_F cA = {cL.r, cL.g, cL.b, std::clamp(effFill, 0.05f, 0.48f)};
+            D2D1_COLOR_F cB = {cR.r, cR.g, cR.b, std::clamp(effFill * 0.90f, 0.04f, 0.42f)};
             D2D1_GRADIENT_STOP wStops[2] = {{0.0f, cA}, {1.0f, cB}};
             if (FAILED(dc_->CreateGradientStopCollection(wStops, 2, cache.stops.Put()))) {
                 cache.ready = false;
@@ -1677,11 +1703,11 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
 
         if (effCrest > 0.01f) {
             D2D1_COLOR_F midCol = LerpCol(cL, cR, 0.5f);
-            brush_->SetColor(D2D1::ColorF(midCol.r, midCol.g, midCol.b, std::clamp(effCrest * 0.44f, 0.06f, 0.36f)));
+            brush_->SetColor(D2D1::ColorF(midCol.r, midCol.g, midCol.b, std::clamp(effCrest * 0.44f, 0.08f, 0.40f)));
             dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 2.8f);
             D2D1_COLOR_F hiCol = LerpCol(midCol, {1.0f, 1.0f, 1.0f, 1.0f}, 0.18f);
-            brush_->SetColor(D2D1::ColorF(hiCol.r, hiCol.g, hiCol.b, std::clamp(effCrest * 0.64f, 0.10f, 0.52f)));
-            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 1.25f);
+            brush_->SetColor(D2D1::ColorF(hiCol.r, hiCol.g, hiCol.b, std::clamp(effCrest * 0.62f, 0.14f, 0.58f)));
+            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 1.35f);
         }
     };
 
@@ -1696,6 +1722,26 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
                    2, LerpCol(LerpCol(colL, colR, 0.42f), {1.0f, 1.0f, 1.0f, 1.0f}, 0.08f),
                    LerpCol(LerpCol(colR, colL, 0.42f), {1.0f, 1.0f, 1.0f, 1.0f}, 0.08f),
                    ribbons[2].fillAlpha, ribbons[2].crestAlpha);
+
+    // Subtle caustic shimmer sweep matching FluidicWall
+    float causticFade = (mix > 0.005f) ? (1.0f - 0.35f * mix) : 1.0f;
+    float sweep = std::fmod(animSec * 0.22f, 1.85f) - 0.42f;
+    float cxSweep = box.left + sweep * sw;
+    float halfBand = std::max(44.0f, sw * 0.22f);
+    D2D1_GRADIENT_STOP caStops[3] = {
+        {0.0f, D2D1::ColorF(1, 1, 1, 0.0f)},
+        {0.5f, D2D1::ColorF(colL.r * 0.45f + 0.55f, colL.g * 0.45f + 0.55f, colL.b * 0.45f + 0.55f, 0.10f * visMul * causticFade)},
+        {1.0f, D2D1::ColorF(1, 1, 1, 0.0f)}
+    };
+    ComPtr<ID2D1GradientStopCollection> caSc;
+    if (SUCCEEDED(dc_->CreateGradientStopCollection(caStops, 3, caSc.Put()))) {
+        ComPtr<ID2D1LinearGradientBrush> caBr;
+        if (SUCCEEDED(dc_->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties({cxSweep - halfBand, box.top}, {cxSweep + halfBand, box.top + sh * 0.65f}),
+                caSc.Get(), caBr.Put()))) {
+            dc_->FillRectangle(box, caBr.Get());
+        }
+    }
 }
 
 
@@ -1865,118 +1911,164 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
         return;
     }
 
-    if (m.settings.volumeVisualization && m.brightnessToast > 0.05f) {
-        DrawIconSun({pill.left + 14, cy - 8, pill.left + 32, cy + 8}, accent);
-        wchar_t bb[16];
-        swprintf_s(bb, L"%d%%", m.brightnessPercent);
-        DrawTextStr(bb, fmtSmall_, {pill.left + 36, pill.top, pill.left + 78, pill.bottom}, pal.textPrimary);
-        D2D1_RECT_F barBg{pill.left + 82, cy - 3.0f, pill.right - 16, cy + 3.0f};
-        FillRoundRect(barBg, 3.0f, pal.trackBg);
-        float fillW = (barBg.right - barBg.left) * std::clamp(m.brightnessVisual / 100.0f, 0.0f, 1.0f);
-        if (fillW > 2.0f) {
-            FillRoundRect({barBg.left, barBg.top, barBg.left + fillW, barBg.bottom}, 3.0f, accent);
-            brush_->SetColor(pal.textPrimary);
-            dc_->FillEllipse(D2D1::Ellipse({barBg.left + fillW, cy}, 4.0f, 4.0f), brush_.Get());
-        }
-        return;
+    if (m.settings.volumeVisualization && m.brightnessToast > 0.05f && m.scrollOverlayAlpha < 0.02f) {
+        // Handled smoothly by scrollOverlayAlpha path below
     }
 
-    if (m.settings.volumeVisualization && m.volumeToast > 0.05f) {
-        DrawIconSpeaker({pill.left + 14, cy - 8, pill.left + 32, cy + 8}, m.media.masterMuted, pal.textPrimary);
-        wchar_t vb[24];
-        int pct = static_cast<int>(std::round(m.media.masterVolume * 100.0f));
-        if (m.media.masterMuted) swprintf_s(vb, L"Muted");
-        else swprintf_s(vb, L"%d%%", pct);
-        DrawTextStr(vb, fmtSmall_, {pill.left + 36, pill.top, pill.left + 84, pill.bottom}, pal.textPrimary);
-
-        D2D1_RECT_F barBg{pill.left + 88, cy - 3.0f, pill.right - 16, cy + 3.0f};
-        FillRoundRect(barBg, 3.0f, pal.trackBg);
-        float fillW = (barBg.right - barBg.left) * std::clamp(m.volumeVisual, 0.0f, 1.0f);
-        if (fillW > 2.0f) {
-            FillRoundRect({barBg.left, barBg.top, barBg.left + fillW, barBg.bottom}, 3.0f, accent);
-            brush_->SetColor(pal.textPrimary);
-            dc_->FillEllipse(D2D1::Ellipse({barBg.left + fillW, cy}, 4.0f, 4.0f), brush_.Get());
-        }
-        return;
-    }
+    float ov = std::clamp(m.scrollOverlayAlpha, 0.0f, 1.0f);
+    float baseContentAlpha = 1.0f - ov;
 
     bool musicPlaying = (m.media.hasSession && m.media.isPlaying && m.media.isMusic);
 
-    // Left: Mic live/mute indicator + Clock + Song name when music plays
-    if (m.media.micActive || m.media.micMuted) {
-        D2D1_COLOR_F mc = m.media.micMuted ? D2D1::ColorF(0.98f, 0.36f, 0.42f, 1.0f) : D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f);
-        DrawIconMic({pill.left + 10, cy - 6, pill.left + 24, cy + 6}, m.media.micMuted, mc);
-    }
-
-    if (musicPlaying) {
-        // Show song title dynamically sized between cover art and EQ bars
-        float songRight = pill.right - 52.0f;  // leave room for EQ bars
-        DrawTextStr(m.media.title.empty() ? L"Playing" : m.media.title, fmtCenter_, {pill.left + 40, pill.top, songRight, pill.bottom}, pal.textPrimary);
-    } else {
-        DrawTextStr(clockBuf, fmtCenter_, {pill.left + 28, pill.top, pill.left + 78, pill.bottom}, pal.textPrimary);
-    }
-
-    // EQ bars live on the far right when music plays — they own that zone.
-    if (musicPlaying) {
-        static constexpr int kCollapsedMap[5] = {0, 1, 2, 4, 5};
-        float eqRight = pill.right - 12.0f;
-        for (int b = 0; b < 5; b++) {
-            float lvl = eqBars_[kCollapsedMap[b]];
-            float bh = 3.0f + lvl * 14.0f;
-            float bx = eqRight - b * 7.0f - 2.4f;
-            D2D1_COLOR_F barCol = LerpCol(accent, pal.textPrimary, std::clamp(lvl * 0.35f, 0.0f, 0.35f));
-            FillRoundRect({bx, cy - bh * 0.5f, bx + 2.4f, cy + bh * 0.5f}, 1.2f, barCol);
-        }
-    }
-
-    if (m.timer.running) {
-        std::wstring tStr = FmtTimeMMSS(m.timer.stopwatch ? m.timer.elapsedSec : m.timer.remainingSec);
-        float ringX = musicPlaying ? pill.right - 56.0f : pill.right - 26.0f;
-        DrawTextStr(tStr, fmtCenterBold_, {pill.left + 82, pill.top, ringX - 8.0f, pill.bottom}, accent);
-        float pct = m.timer.stopwatch
-            ? static_cast<float>(std::fmod(m.timer.elapsedSec, 60.0) / 60.0)
-            : ((m.timer.totalSec > 0.1) ? static_cast<float>(m.timer.remainingSec / m.timer.totalSec) : 0.0f);
-        DrawRing({ringX, cy}, 6.8f, 2.0f, pct, accent, pal.trackBg);
-    } else if (musicPlaying) {
-        // Music mode: EQ bars only (visual feedback).
-    } else {
-        // Idle mode: CPU/battery info with clean zones.
-        float sysTextRight = pill.right - 60.0f;
-        if (m.stats.batteryPercent >= 0) {
-            DrawIconBattery({pill.right - 66, cy - 6, pill.right - 46, cy + 6},
-                            m.stats.batteryPercent, m.stats.batteryCharging, pal.textSecondary, pal.trackBg);
-            wchar_t batBuf[16];
-            swprintf_s(batBuf, L"%d%%", m.stats.batteryPercent);
-            D2D1_COLOR_F batCol = m.stats.batteryCharging ? D2D1::ColorF(0.28f, 0.90f, 0.55f, 1.0f)
-                                : (m.stats.batteryPercent <= 20 ? D2D1::ColorF(0.98f, 0.35f, 0.35f, 1.0f) : pal.textSecondary);
-            DrawTextStr(batBuf, fmtSmall_, {pill.right - 43, pill.top, pill.right - 12, pill.bottom}, batCol);
-            sysTextRight = pill.right - 74.0f;
-        } else {
-            wchar_t ramBuf[16];
-            swprintf_s(ramBuf, L"%.0f%%", m.stats.ramPercent);
-            DrawTextStr(ramBuf, fmtSmall_, {pill.right - 50, pill.top, pill.right - 12, pill.bottom}, pal.textSecondary);
-            sysTextRight = pill.right - 58.0f;
+    if (baseContentAlpha > 0.015f) {
+        bool pushedBase = false;
+        if (baseContentAlpha < 0.99f && contentLayer_) {
+            dc_->PushLayer(D2D1::LayerParameters(pill, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                 D2D1::IdentityMatrix(), baseContentAlpha), contentLayer_.Get());
+            pushedBase = true;
         }
 
-        wchar_t sysBuf[48];
-        if (m.weather.ready) {
-            swprintf_s(sysBuf, L"%.0f° · CPU %.0f%%", m.weather.tempC, m.stats.cpuPercent);
-        } else {
-            swprintf_s(sysBuf, L"CPU %.0f%%", m.stats.cpuPercent);
-        }
-        DrawTextStr(sysBuf, fmtCenter_, {pill.left + 82, pill.top, sysTextRight, pill.bottom}, pal.textSecondary);
-    }
-
-    if (m.settings.volumeSliderInPill && !m.isStripMode && !m.settings.compactPill) {
-        D2D1_RECT_F miniBar{pill.left + 28.0f, pill.bottom - 3.0f, pill.right - 28.0f, pill.bottom - 1.4f};
-        float mw = miniBar.right - miniBar.left;
-        if (mw > 20.0f) {
-            FillRoundRect(miniBar, 0.8f, WithAlpha(pal.trackBg, 0.65f));
-            float mf = mw * std::clamp(m.volumeVisual, 0.0f, 1.0f);
-            if (mf > 1.5f) {
-                FillRoundRect({miniBar.left, miniBar.top, miniBar.left + mf, miniBar.bottom}, 0.8f, WithAlpha(accent, 0.62f));
+        // Cover art thumbnail on collapsed pill
+        float artSide = m.settings.compactPill ? 17.0f : 20.0f;
+        D2D1_RECT_F artR{pill.left + 13, cy - artSide * 0.5f, pill.left + 13 + artSide, cy + artSide * 0.5f};
+        if (musicPlaying) {
+            if (albumArt_) {
+                DrawRoundedBitmap(albumArt_.Get(), artR, 5.0f);
+                StrokeRoundRect(artR, 5.0f, WithAlpha(pal.textPrimary, 0.25f), 0.8f);
+            } else {
+                FillRoundRect(artR, 5.0f, WithAlpha(accent, 0.24f));
+                DrawIconPlay(artR, accent);
+            }
+            if (ov < 0.25f) {
+                if (IsHovered(artR, m.mousePos)) {
+                    FillRoundRect(artR, 5.0f, D2D1::ColorF(0, 0, 0, 0.52f));
+                    DrawIconPause({artR.left + 3, artR.top + 3, artR.right - 3, artR.bottom - 3}, D2D1::ColorF(1, 1, 1, 0.95f));
+                }
+                AddHit(artR, HitAction::MediaPlayPause, 0);
             }
         }
+
+        // Left: Mic live/mute indicator + Clock + Song name when music plays
+        if (m.media.micActive || m.media.micMuted) {
+            D2D1_COLOR_F mc = m.media.micMuted ? D2D1::ColorF(0.98f, 0.36f, 0.42f, 1.0f) : D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f);
+            DrawIconMic({pill.left + 10, cy - 6, pill.left + 24, cy + 6}, m.media.micMuted, mc);
+        }
+
+        if (musicPlaying) {
+            float songRight = pill.right - 52.0f;
+            DrawTextStr(m.media.title.empty() ? L"Playing" : m.media.title, fmtCenter_, {pill.left + 40, pill.top, songRight, pill.bottom}, pal.textPrimary);
+        } else {
+            DrawTextStr(clockBuf, fmtCenter_, {pill.left + 28, pill.top, pill.left + 78, pill.bottom}, pal.textPrimary);
+        }
+
+        if (musicPlaying) {
+            static constexpr int kCollapsedMap[5] = {0, 1, 2, 4, 5};
+            float eqRight = pill.right - 12.0f;
+            for (int b = 0; b < 5; b++) {
+                float lvl = eqBars_[kCollapsedMap[b]];
+                float bh = 3.0f + lvl * 14.0f;
+                float bx = eqRight - b * 7.0f - 2.4f;
+                D2D1_COLOR_F barCol = LerpCol(accent, pal.textPrimary, std::clamp(lvl * 0.35f, 0.0f, 0.35f));
+                FillRoundRect({bx, cy - bh * 0.5f, bx + 2.4f, cy + bh * 0.5f}, 1.2f, barCol);
+            }
+        }
+
+        if (m.timer.running) {
+            std::wstring tStr = FmtTimeMMSS(m.timer.stopwatch ? m.timer.elapsedSec : m.timer.remainingSec);
+            float ringX = musicPlaying ? pill.right - 56.0f : pill.right - 26.0f;
+            DrawTextStr(tStr, fmtCenterBold_, {pill.left + 82, pill.top, ringX - 8.0f, pill.bottom}, accent);
+            float pct = m.timer.stopwatch
+                ? static_cast<float>(std::fmod(m.timer.elapsedSec, 60.0) / 60.0)
+                : ((m.timer.totalSec > 0.1) ? static_cast<float>(m.timer.remainingSec / m.timer.totalSec) : 0.0f);
+            DrawRing({ringX, cy}, 6.8f, 2.0f, pct, accent, pal.trackBg);
+        } else if (!musicPlaying) {
+            float sysTextRight = pill.right - 60.0f;
+            if (m.stats.batteryPercent >= 0) {
+                DrawIconBattery({pill.right - 66, cy - 6, pill.right - 46, cy + 6},
+                                m.stats.batteryPercent, m.stats.batteryCharging, pal.textSecondary, pal.trackBg);
+                wchar_t batBuf[16];
+                swprintf_s(batBuf, L"%d%%", m.stats.batteryPercent);
+                D2D1_COLOR_F batCol = m.stats.batteryCharging ? D2D1::ColorF(0.28f, 0.90f, 0.55f, 1.0f)
+                                    : (m.stats.batteryPercent <= 20 ? D2D1::ColorF(0.98f, 0.35f, 0.35f, 1.0f) : pal.textSecondary);
+                DrawTextStr(batBuf, fmtSmall_, {pill.right - 43, pill.top, pill.right - 12, pill.bottom}, batCol);
+                sysTextRight = pill.right - 74.0f;
+            } else {
+                wchar_t ramBuf[16];
+                swprintf_s(ramBuf, L"%.0f%%", m.stats.ramPercent);
+                DrawTextStr(ramBuf, fmtSmall_, {pill.right - 50, pill.top, pill.right - 12, pill.bottom}, pal.textSecondary);
+                sysTextRight = pill.right - 58.0f;
+            }
+
+            wchar_t sysBuf[48];
+            if (m.weather.ready) {
+                swprintf_s(sysBuf, L"%.0f° · CPU %.0f%%", m.weather.tempC, m.stats.cpuPercent);
+            } else {
+                swprintf_s(sysBuf, L"CPU %.0f%%", m.stats.cpuPercent);
+            }
+            DrawTextStr(sysBuf, fmtCenter_, {pill.left + 82, pill.top, sysTextRight, pill.bottom}, pal.textSecondary);
+        }
+
+        if (pushedBase) dc_->PopLayer();
+    }
+
+    if (ov > 0.015f) {
+        bool pushedOv = false;
+        if (ov < 0.99f && contentLayer_) {
+            dc_->PushLayer(D2D1::LayerParameters(pill, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                 D2D1::IdentityMatrix(), ov), contentLayer_.Get());
+            pushedOv = true;
+        }
+
+        bool isBright = m.scrollOverlayIsBright || (m.brightnessToast > m.volumeToast && m.brightnessToast > 0.05f);
+        float shiftX = (1.0f - ov) * 4.0f;
+        D2D1_RECT_F icoR{pill.left + 14.0f + shiftX, cy - 8.5f, pill.left + 32.0f + shiftX, cy + 8.5f};
+        if (isBright) {
+            DrawIconSun(icoR, accent);
+        } else {
+            DrawIconSpeaker(icoR, m.media.masterMuted, pal.textPrimary);
+        }
+
+        D2D1_RECT_F barBg{pill.left + 40.0f, cy - 7.0f, pill.right - 60.0f, cy + 7.0f};
+        float barH = barBg.bottom - barBg.top;
+        float barRad = barH * 0.5f;
+        D2D1_COLOR_F trackFill = pal.isLight
+            ? D2D1::ColorF(0.06f, 0.10f, 0.18f, 0.18f)
+            : D2D1::ColorF(0.03f, 0.05f, 0.11f, 0.72f);
+        FillRoundRect(barBg, barRad, trackFill);
+        StrokeRoundRect(barBg, barRad, WithAlpha(pal.borderTop, 0.28f), 0.9f);
+
+        float valFrac = isBright ? std::clamp(m.brightnessVisual / 100.0f, 0.0f, 1.0f)
+                                 : std::clamp(m.volumeVisual, 0.0f, 1.0f);
+        float fillW = (barBg.right - barBg.left) * valFrac;
+        if (fillW > 2.0f) {
+            D2D1_RECT_F fillR{barBg.left, barBg.top, barBg.left + std::max(barH * 0.8f, fillW), barBg.bottom};
+            fillR.right = std::min(fillR.right, barBg.right);
+            D2D1_GRADIENT_STOP fStops[2] = {
+                {0.0f, WithAlpha(accent, 0.92f)},
+                {1.0f, LerpCol(accent, D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), 0.28f)}
+            };
+            ComPtr<ID2D1GradientStopCollection> fSc;
+            ComPtr<ID2D1LinearGradientBrush> fBr;
+            if (SUCCEEDED(dc_->CreateGradientStopCollection(fStops, 2, fSc.Put())) &&
+                SUCCEEDED(dc_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({fillR.left, cy}, {fillR.right, cy}),
+                                                         fSc.Get(), fBr.Put()))) {
+                dc_->FillRoundedRectangle(D2D1::RoundedRect(fillR, barRad, barRad), fBr.Get());
+            } else {
+                FillRoundRect(fillR, barRad, accent);
+            }
+        }
+
+        wchar_t valBuf[24];
+        if (isBright) {
+            swprintf_s(valBuf, L"%d%%", m.brightnessPercent);
+        } else if (m.media.masterMuted) {
+            swprintf_s(valBuf, L"Muted");
+        } else {
+            swprintf_s(valBuf, L"%d%%", static_cast<int>(std::round(m.media.masterVolume * 100.0f)));
+        }
+        DrawTextStr(valBuf, fmtCenterBold_, {pill.right - 56.0f, pill.top, pill.right - 10.0f, pill.bottom}, pal.textPrimary);
+
+        if (pushedOv) dc_->PopLayer();
     }
 }
 

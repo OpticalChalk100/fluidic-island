@@ -238,9 +238,16 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     };
     assistant_.Init(hwnd_, &vault_, &overlay_, std::move(acb));
     std::thread([this]() {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         vault_.Load();
-        vault_.ReindexFolders();
-        if (hwnd_) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+        // Let logon settle cleanly before crawling user folders
+        for (int i = 0; i < 15 && hwnd_ && IsWindow(hwnd_); ++i) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+        if (hwnd_ && IsWindow(hwnd_)) {
+            vault_.ReindexFolders();
+            PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+        }
     }).detach();
 
     // Sample wallpaper accent synchronously after window creation for immediate theme colors
@@ -1157,7 +1164,9 @@ void FluidicIslandApp::Tick() {
                   : ((media.hasSession && media.isPlaying && media.isMusic) ? 326.0f
                   : (timer_.running ? 276.0f : (weatherSnap.ready ? 268.0f : 244.0f)));
     if (!isStrip && expandSpring_.val < 0.15f) {
-        if (volumeToast_ > 0.01f || brightnessToast_ > 0.01f) targetW = std::max(targetW, 276.0f);
+        if (volumeToast_ > 0.05f || brightnessToast_ > 0.05f || scrollOverlayAlpha_ > 0.05f) {
+            targetW = std::max(targetW, 286.0f);
+        }
         if (micToast_ > 0.01f) targetW = std::max(targetW, 246.0f);
         if (btToast_ > 0.01f) targetW = std::max(targetW, 294.0f);
         if (dragHover_ > 0.01f) targetW = 298.0f;
@@ -1187,8 +1196,11 @@ void FluidicIslandApp::Tick() {
     brightBarSpring_.target = static_cast<float>(brightnessPct_);
     bool brMoving = brightBarSpring_.Step(dt, 20.0f, 0.86f);
 
-    if (volumeToast_ > 0.0f) volumeToast_ = std::max(0.0f, volumeToast_ - dt * 0.75f);
-    if (brightnessToast_ > 0.0f) brightnessToast_ = std::max(0.0f, brightnessToast_ - dt * 0.75f);
+    if (volumeToast_ > 0.0f) volumeToast_ = std::max(0.0f, volumeToast_ - dt * 0.85f);
+    if (brightnessToast_ > 0.0f) brightnessToast_ = std::max(0.0f, brightnessToast_ - dt * 0.85f);
+    float wantScrollOverlay = (volumeToast_ > 0.15f || brightnessToast_ > 0.15f) ? 1.0f : 0.0f;
+    bool overlayMoving = (std::fabs(scrollOverlayAlpha_ - wantScrollOverlay) > 0.005f);
+    SmoothBlend(scrollOverlayAlpha_, wantScrollOverlay, dt, 14.0f, 7.5f);
     if (micToast_ > 0.0f) micToast_ = std::max(0.0f, micToast_ - dt * 0.75f);
     if (btToast_ > 0.0f) btToast_ = std::max(0.0f, btToast_ - dt * 0.65f);
     if (statusToastAlpha_ > 0.0f) statusToastAlpha_ = std::max(0.0f, statusToastAlpha_ - dt * 0.65f);
@@ -1200,7 +1212,8 @@ void FluidicIslandApp::Tick() {
             hoverStart_ = now;
         }
         leaveStart_ = now;
-        if (!expanded_ && s.autoExpandOnHover &&
+        bool scrollOverlayBlocking = (volumeToast_ > 0.15f || brightnessToast_ > 0.15f || scrollOverlayAlpha_ > 0.08f);
+        if (!expanded_ && s.autoExpandOnHover && !scrollOverlayBlocking &&
             std::chrono::duration_cast<std::chrono::milliseconds>(now - hoverStart_).count() > 210) {
             SetExpanded(true);
         }
@@ -1240,6 +1253,8 @@ void FluidicIslandApp::Tick() {
     model.brightnessVisual = brightBarSpring_.val;
     model.volumeToast = volumeToast_;
     model.brightnessToast = brightnessToast_;
+    model.scrollOverlayAlpha = scrollOverlayAlpha_;
+    model.scrollOverlayIsBright = scrollOverlayIsBright_;
     model.brightnessPercent = brightnessPct_;
     model.micToast = micToast_;
     model.btToast = btToast_;
@@ -1458,6 +1473,7 @@ void FluidicIslandApp::Tick() {
                     expanded_ || (model.media.isPlaying && model.media.isMusic) || model.media.beatEnergy > 0.02f ||
                     (hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_) ||
                     timer_.running || volumeToast_ > 0.0f || brightnessToast_ > 0.0f ||
+                    overlayMoving || scrollOverlayAlpha_ > 0.01f ||
                     micToast_ > 0.0f || btToast_ > 0.0f || statusToastAlpha_ > 0.0f ||
                     tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_ ||
                     overlay_.HasActiveVisuals() || morningBannerActive_ ||
@@ -2480,16 +2496,19 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             WORD keys = GET_KEYSTATE_WPARAM(wp);
             if (!expanded_) {
                 auto sWheel = store_.GetSettings();
+                hoverStart_ = std::chrono::steady_clock::now();
                 if (keys & MK_SHIFT) {
                     brightnessPct_ = brightness_.Adjust(delta > 0 ? 5 : -5, activeMonitor_);
-                    if (sWheel.volumeVisualization) brightnessToast_ = 1.8f;
+                    brightnessToast_ = 2.4f;
+                    scrollOverlayIsBright_ = true;
                 } else if (keys & MK_CONTROL) {
                     if (delta > 0) media_.Next();
                     else media_.Previous();
                 } else if (sWheel.volumeSliderInPill) {
                     float step = 0.04f * (static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA));
                     media_.AdjustMasterVolume(step);
-                    if (sWheel.volumeVisualization) volumeToast_ = 1.8f;
+                    volumeToast_ = 2.4f;
+                    scrollOverlayIsBright_ = false;
                 }
                 EnsureFastTimer();
             } else {

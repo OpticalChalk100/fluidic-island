@@ -770,6 +770,7 @@ void KnowledgeVault::ReindexFolders() {
 
     std::vector<VaultDoc> newDocs;
     static const wchar_t* kAllowed[] = {L".md", L".txt", L".pdf", L".docx", L".ics", L".csv", L".json"};
+    static const wchar_t* kSkipDirs[] = {L".git", L"node_modules", L"build", L"dist", L"out", L"venv", L".venv", L"__pycache__", L".next", L"target", L"appdata"};
     for (auto& vf : snap) {
         vf.fileCount = 0;
         if (!vf.enabled) continue;
@@ -777,6 +778,15 @@ void KnowledgeVault::ReindexFolders() {
         for (fs::recursive_directory_iterator it(fs::path(vf.path), fs::directory_options::skip_permission_denied, ec), end;
              it != end && vf.fileCount < 200; it.increment(ec)) {
             if (ec) continue;
+            if (it->is_directory(ec)) {
+                std::wstring dn = ToLowerW(it->path().filename().wstring());
+                bool skip = (!dn.empty() && dn[0] == L'.');
+                for (const wchar_t* sd : kSkipDirs) {
+                    if (dn == sd) { skip = true; break; }
+                }
+                if (skip) it.disable_recursion_pending();
+                continue;
+            }
             if (!it->is_regular_file(ec)) continue;
             auto fsz = it->file_size(ec);
             if (ec || fsz == 0 || fsz > 2 * 1024 * 1024) continue;

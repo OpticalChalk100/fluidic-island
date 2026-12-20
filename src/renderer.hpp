@@ -162,6 +162,8 @@ struct RenderModel {
     float brightnessVisual = 75.0f; // spring-interpolated brightness bar value
     float volumeToast = 0.0f;    // >0 shows temporary volume pill
     float brightnessToast = 0.0f;// >0 shows temporary brightness pill
+    float scrollOverlayAlpha = 0.0f; // smooth 0..1 cross-fade for thick scroll overlay
+    bool scrollOverlayIsBright = false;
     int brightnessPercent = 75;
     float micToast = 0.0f;       // >0 shows temporary mic mute pill
     float btToast = 0.0f;        // >0 shows temporary bluetooth live activity

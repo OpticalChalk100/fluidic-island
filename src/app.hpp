@@ -115,6 +115,8 @@ public:
 
     float volumeToast_ = 0.0f;
     float brightnessToast_ = 0.0f;
+    float scrollOverlayAlpha_ = 0.0f;
+    bool scrollOverlayIsBright_ = false;
     int brightnessPct_ = 75;
     float micToast_ = 0.0f;
     float btToast_ = 0.0f;
