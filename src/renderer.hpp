@@ -205,6 +205,11 @@ struct RenderModel {
     D2D1_COLOR_F pulseWallSec{0.42f, 0.56f, 0.98f, 1.0f};
     bool liveThemeSynced = false;
     bool liveThemePlaying = false;
+    bool liveThemeLiquidGlass = false;
+    bool hasSyncedWaves = false;
+    float syncedSpectrum[6]{};
+    float syncedBeat = 0.0f;
+    float syncedAudioBlend = 0.0f;
 
     // Three-layer theme blending (synced with FluidicWall taskbar)
     bool dockFollowVideo = true;              // sample video frame colors when playing
@@ -306,6 +311,10 @@ private:
     void FillRoundRect(const D2D1_RECT_F& r, float rad, D2D1_COLOR_F col);
     void StrokeRoundRect(const D2D1_RECT_F& r, float rad, D2D1_COLOR_F col, float w = 1.0f);
     void DrawGlassCard(const D2D1_RECT_F& r, float rad, const ThemePalette& pal, bool hovered = false);
+    void DrawSyncedLiquidWaves(const D2D1_RECT_F& bounds, float animSec,
+                               D2D1_COLOR_F accentA, D2D1_COLOR_F accentB,
+                               const float* specBands, float specBeat, float activeMix,
+                               float collapsedAmt);
     void DrawSparkline(const D2D1_RECT_F& r, const std::vector<float>& vals, D2D1_COLOR_F col, const ThemePalette& pal);
     void DrawRing(D2D1_POINT_2F center, float radius, float thickness, float pct01, D2D1_COLOR_F fg, D2D1_COLOR_F bg);
 

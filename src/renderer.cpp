@@ -905,6 +905,138 @@ void IslandRenderer::DrawGlassCard(const D2D1_RECT_F& r, float rad, const ThemeP
     }
 }
 
+void IslandRenderer::DrawSyncedLiquidWaves(const D2D1_RECT_F& bounds, float animSec,
+                                           D2D1_COLOR_F accentA, D2D1_COLOR_F accentB,
+                                           const float* specBands, float specBeat, float activeMix,
+                                           float collapsedAmt) {
+    if (!dc_ || !d2dFactory_) return;
+    float rw = bounds.right - bounds.left;
+    float rh = bounds.bottom - bounds.top;
+    if (rw < 24.0f || rh < 10.0f) return;
+
+    D2D1_COLOR_F waveA = LerpCol(accentA, D2D1::ColorF(1, 1, 1, 1), 0.04f);
+    D2D1_COLOR_F waveB = (accentB.a > 0.05f) ? LerpCol(accentB, D2D1::ColorF(0.96f, 0.99f, 1.0f, 1.0f), 0.06f)
+                                             : D2D1::ColorF(std::min(1.0f, waveA.g * 0.45f + 0.48f),
+                                                            std::min(1.0f, waveA.b * 0.55f + 0.42f),
+                                                            std::min(1.0f, waveA.r * 0.40f + 0.58f), 1.0f);
+    float colorDist = std::fabs(waveA.r - waveB.r) + std::fabs(waveA.g - waveB.g) + std::fabs(waveA.b - waveB.b);
+    if (colorDist < 0.32f) {
+        waveB = {std::min(1.0f, waveA.g * 0.45f + 0.48f),
+                 std::min(1.0f, waveA.b * 0.55f + 0.42f),
+                 std::min(1.0f, waveA.r * 0.40f + 0.58f), 1.0f};
+    }
+
+    int segs = std::clamp(static_cast<int>(rw / 10.0f), 18, 48);
+    float mix = (specBands && activeMix > 0.005f) ? std::clamp(activeMix, 0.0f, 1.0f) : 0.0f;
+    float smoothBands[6]{};
+    float avgEnergy = 0.0f;
+    if (mix > 0.0f) {
+        for (int b = 0; b < 6; b++) {
+            float prev = specBands[std::max(0, b - 1)];
+            float next = specBands[std::min(5, b + 1)];
+            smoothBands[b] = 0.25f * prev + 0.50f * specBands[b] + 0.25f * next;
+            avgEnergy += smoothBands[b];
+        }
+        avgEnergy /= 6.0f;
+    }
+
+    auto sampleSpec = [&](float u, bool rev) -> float {
+        if (mix <= 0.0f) return 0.0f;
+        float pos = std::clamp(rev ? (1.0f - u) : u, 0.0f, 1.0f) * 5.0f;
+        int i0 = std::clamp(static_cast<int>(pos), 0, 5);
+        int i1 = std::min(5, i0 + 1);
+        float f = pos - static_cast<float>(i0);
+        float s = 0.5f - 0.5f * std::cos(f * 3.14159265f);
+        return std::clamp(smoothBands[i0] + (smoothBands[i1] - smoothBands[i0]) * s, 0.0f, 1.0f);
+    };
+
+    // Keep text sharp when expanded, richer inside collapsed pill
+    float visMul = 0.36f + 0.52f * collapsedAmt;
+    float beatPulse = 1.0f + std::clamp(specBeat * 0.55f, 0.0f, 0.42f);
+
+    auto drawRibbon = [&](float baseFrac, float ampFrac, float cycles, float speed, float phaseOffset,
+                          bool revSpec, float specRiseFrac, D2D1_COLOR_F colL, D2D1_COLOR_F colR,
+                          float fillA, float crestA) {
+        ComPtr<ID2D1PathGeometry> waveFill, waveCrest;
+        ComPtr<ID2D1GeometrySink> fSink, cSink;
+        if (FAILED(d2dFactory_->CreatePathGeometry(waveFill.Put())) || FAILED(waveFill->Open(fSink.Put())) ||
+            FAILED(d2dFactory_->CreatePathGeometry(waveCrest.Put())) || FAILED(waveCrest->Open(cSink.Put())))
+            return;
+
+        std::vector<D2D1_POINT_2F> pts(static_cast<size_t>(segs) + 1);
+        for (int i = 0; i <= segs; i++) {
+            float t = static_cast<float>(i) / static_cast<float>(segs);
+            float ang = t * cycles * 6.2831853f + animSec * speed + phaseOffset;
+            float calmOff = std::sin(ang) * (rh * ampFrac) +
+                            std::cos(ang * 0.50f - animSec * speed * 0.38f) * (rh * ampFrac * 0.30f);
+            float calmY = rh * baseFrac + calmOff;
+            float y = calmY;
+            if (mix > 0.005f) {
+                float sb = sampleSpec(t, revSpec);
+                float ripple = std::sin(t * 6.2831853f * 1.45f + animSec * (speed * 1.05f) + phaseOffset) * (rh * (0.020f + 0.038f * sb));
+                float activeY = rh * (baseFrac + 0.14f) - sb * (rh * specRiseFrac * 0.65f) + ripple;
+                y = calmY + (activeY - calmY) * mix;
+            }
+            y = std::clamp(y, rh * 0.16f, rh * 0.96f);
+            pts[i] = {bounds.left + t * rw, bounds.top + y};
+        }
+
+        fSink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+        cSink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
+        for (int i = 0; i < segs; i++) {
+            const D2D1_POINT_2F& p0 = pts[std::max(0, i - 1)];
+            const D2D1_POINT_2F& p1 = pts[i];
+            const D2D1_POINT_2F& p2 = pts[i + 1];
+            const D2D1_POINT_2F& p3 = pts[std::min(segs, i + 2)];
+            D2D1_POINT_2F cp1{p1.x + (p2.x - p0.x) / 6.0f, p1.y + (p2.y - p0.y) / 6.0f};
+            D2D1_POINT_2F cp2{p2.x - (p3.x - p1.x) / 6.0f, p2.y - (p3.y - p1.y) / 6.0f};
+            D2D1_BEZIER_SEGMENT bez = D2D1::BezierSegment(cp1, cp2, p2);
+            fSink->AddBezier(bez);
+            cSink->AddBezier(bez);
+        }
+        fSink->AddLine({bounds.right + 2.0f, bounds.bottom + 2.0f});
+        fSink->AddLine({bounds.left - 2.0f, bounds.bottom + 2.0f});
+        fSink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        cSink->EndFigure(D2D1_FIGURE_END_OPEN);
+        fSink->Close();
+        cSink->Close();
+
+        float effFill = (fillA + mix * avgEnergy * 0.10f) * visMul;
+        float effCrest = (crestA + mix * avgEnergy * 0.12f) * visMul;
+        D2D1_GRADIENT_STOP wStops[2] = {
+            {0.0f, D2D1::ColorF(colL.r, colL.g, colL.b, std::clamp(effFill, 0.04f, 0.42f))},
+            {1.0f, D2D1::ColorF(colR.r, colR.g, colR.b, std::clamp(effFill * 0.90f, 0.04f, 0.38f))}
+        };
+        ComPtr<ID2D1GradientStopCollection> wSc;
+        if (SUCCEEDED(dc_->CreateGradientStopCollection(wStops, 2, wSc.Put()))) {
+            ComPtr<ID2D1LinearGradientBrush> wBr;
+            if (SUCCEEDED(dc_->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties({bounds.left, bounds.top}, {bounds.right, bounds.top}),
+                    wSc.Get(), wBr.Put()))) {
+                dc_->FillGeometry(waveFill.Get(), wBr.Get());
+            }
+        }
+        if (effCrest > 0.01f) {
+            D2D1_COLOR_F midCol = LerpCol(colL, colR, 0.5f);
+            brush_->SetColor(D2D1::ColorF(midCol.r, midCol.g, midCol.b, std::clamp(effCrest * 0.45f, 0.06f, 0.34f)));
+            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 2.6f);
+            D2D1_COLOR_F hiCol = LerpCol(midCol, D2D1::ColorF(1, 1, 1, 1), 0.18f);
+            brush_->SetColor(D2D1::ColorF(hiCol.r, hiCol.g, hiCol.b, std::clamp(effCrest * 0.65f, 0.10f, 0.50f)));
+            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 1.2f);
+        }
+    };
+
+    float base1 = 0.64f + (1.0f - collapsedAmt) * 0.22f;
+    float base2 = 0.56f + (1.0f - collapsedAmt) * 0.26f;
+    float base3 = 0.60f + (1.0f - collapsedAmt) * 0.24f;
+    float ampScale = 0.55f + 0.45f * collapsedAmt;
+    drawRibbon(base1, 0.12f * ampScale * beatPulse, 1.75f, 1.45f, 0.0f, false, 0.48f * ampScale, waveA, waveB, 0.30f, 0.42f);
+    drawRibbon(base2, 0.10f * ampScale * beatPulse, 2.35f, -1.12f, 1.7f, true, 0.40f * ampScale, waveB, waveA, 0.22f, 0.32f);
+    D2D1_COLOR_F waveC1 = LerpCol(LerpCol(waveA, waveB, 0.42f), D2D1::ColorF(1, 1, 1, 1), 0.08f);
+    D2D1_COLOR_F waveC2 = LerpCol(LerpCol(waveB, waveA, 0.42f), D2D1::ColorF(1, 1, 1, 1), 0.08f);
+    drawRibbon(base3, 0.08f * ampScale * beatPulse, 3.10f, 1.85f, 3.2f, false, 0.34f * ampScale, waveC1, waveC2, 0.14f, 0.24f);
+}
+
 void IslandRenderer::DrawTextStr(const std::wstring& txt, IDWriteTextFormat* fmt, const D2D1_RECT_F& r, D2D1_COLOR_F col) {
     if (!fmt || txt.empty()) return;
     brush_->SetColor(col);
@@ -1304,6 +1436,11 @@ void IslandRenderer::Render(const RenderModel& m) {
                         }
                     }
 
+                    if (m.hasSyncedWaves || (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying && m.media.isMusic)) {
+                        DrawSyncedLiquidWaves(box, static_cast<float>(m.animTimeSec), m.adaptiveAccent, m.adaptiveSecondary,
+                                              m.syncedSpectrum, m.syncedBeat, m.syncedAudioBlend, 1.0f - ec);
+                    }
+
                     if (pal.isGlass) {
                         D2D1_RECT_F sheenR{box.left - earR, box.top, box.right + earR, box.top + h * 0.46f};
                         D2D1_GRADIENT_STOP sStops[2] = {{0.0f, pal.specularTop}, {1.0f, WithAlpha(pal.specularTop, 0.0f)}};
@@ -1384,6 +1521,11 @@ void IslandRenderer::Render(const RenderModel& m) {
                                 dc_->FillRectangle(box, nrgb.Get());
                             }
                         }
+                    }
+
+                    if (m.hasSyncedWaves || (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying && m.media.isMusic)) {
+                        DrawSyncedLiquidWaves(box, static_cast<float>(m.animTimeSec), m.adaptiveAccent, m.adaptiveSecondary,
+                                              m.syncedSpectrum, m.syncedBeat, m.syncedAudioBlend, 1.0f - ec);
                     }
 
                     if (pal.isGlass) {

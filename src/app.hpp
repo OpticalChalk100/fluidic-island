@@ -75,6 +75,7 @@ public:
     bool expanded_ = false;
     bool userWantsVisible_ = false; // user manually opened the island; overrides auto-hide
     bool timerPeriodActive_ = false;
+    bool fastTimerBattery_ = false;
 
     double smoothPosSec_ = 0.0;
     double lastRawPosSec_ = -1.0;
@@ -151,6 +152,13 @@ public:
     D2D1_COLOR_F pulseWallSec_{0.42f, 0.56f, 0.98f, 1.0f};
     bool liveThemeSynced_ = false;
     bool liveThemePlaying_ = false;
+    bool liveThemeLiquidGlass_ = false;
+    bool hasSyncedWaveTelemetry_ = false;
+    float syncedSpectrum_[6]{};
+    float syncedBeat_ = 0.0f;
+    float syncedAudioBlend_ = 0.0f;
+    HANDLE waveSyncMap_ = nullptr;
+    const void* waveSyncView_ = nullptr;
     FILETIME lastPwMtime_{};
     FILETIME lastLiveThemeMtime_{};
     std::chrono::steady_clock::time_point lastPwCheck_{};

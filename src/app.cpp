@@ -118,6 +118,14 @@ FluidicIslandApp::~FluidicIslandApp() {
         timeEndPeriod(1);
         timerPeriodActive_ = false;
     }
+    if (waveSyncView_) {
+        UnmapViewOfFile(waveSyncView_);
+        waveSyncView_ = nullptr;
+    }
+    if (waveSyncMap_) {
+        CloseHandle(waveSyncMap_);
+        waveSyncMap_ = nullptr;
+    }
     mirror_.Stop();
     phoneShare_.Stop();
     if (hwnd_) {
@@ -289,13 +297,22 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
 }
 
 void FluidicIslandApp::EnsureFastTimer() {
-    if (!fastTimerActive_ && hwnd_) {
+    if (!hwnd_) return;
+    SYSTEM_POWER_STATUS sps{};
+    bool wantBat = (GetSystemPowerStatus(&sps) && sps.ACLineStatus == 0);
+    if (!wantBat) {
         if (!timerPeriodActive_) {
             timeBeginPeriod(1);
             timerPeriodActive_ = true;
         }
-        SetTimer(hwnd_, TIMER_ANIM, 8, nullptr);
+    } else if (timerPeriodActive_) {
+        timeEndPeriod(1);
+        timerPeriodActive_ = false;
+    }
+    if (!fastTimerActive_ || fastTimerBattery_ != wantBat) {
+        SetTimer(hwnd_, TIMER_ANIM, wantBat ? 32 : 16, nullptr);
         fastTimerActive_ = true;
+        fastTimerBattery_ = wantBat;
     }
 }
 
@@ -787,6 +804,51 @@ int FluidicIslandApp::Run() {
 }
 
 void FluidicIslandApp::RefreshFluidicWallTheme() {
+    // 0. Prefer shared-memory telemetry written every frame by FluidicWall (zero disk I/O + synced FFT waves)
+    if (!waveSyncView_) {
+        if (!waveSyncMap_) {
+            waveSyncMap_ = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\FluidicWallWaveSync_v1");
+        }
+        if (waveSyncMap_) {
+            waveSyncView_ = MapViewOfFile(waveSyncMap_, FILE_MAP_READ, 0, 0, 256);
+        }
+    }
+    if (waveSyncView_) {
+        struct SyncPkt {
+            uint32_t magic;
+            uint32_t version;
+            uint64_t tickMs;
+            int32_t  style;
+            uint32_t primRgb;
+            uint32_t secRgb;
+            float    audioBlend;
+            float    beatEnergy;
+            float    spectrum[6];
+            uint8_t  playing;
+            uint8_t  liquidGlass;
+            uint8_t  pad[2];
+        };
+        SyncPkt pkt{};
+        memcpy(&pkt, waveSyncView_, sizeof(pkt));
+        ULONGLONG nowMs = GetTickCount64();
+        if (pkt.magic == 0x53565746u && pkt.version == 1 && nowMs >= pkt.tickMs && (nowMs - pkt.tickMs) < 1200) {
+            hasFluidicWallTheme_ = true;
+            pulseWallStyle_ = std::clamp(static_cast<int>(pkt.style), 0, 12);
+            pulseWallPrim_ = D2D1::ColorF(((pkt.primRgb >> 16) & 0xFF) / 255.0f, ((pkt.primRgb >> 8) & 0xFF) / 255.0f, (pkt.primRgb & 0xFF) / 255.0f, 1.0f);
+            pulseWallSec_ = D2D1::ColorF(((pkt.secRgb >> 16) & 0xFF) / 255.0f, ((pkt.secRgb >> 8) & 0xFF) / 255.0f, (pkt.secRgb & 0xFF) / 255.0f, 1.0f);
+            liveThemeSynced_ = true;
+            liveThemePlaying_ = (pkt.playing != 0);
+            liveThemeLiquidGlass_ = (pkt.liquidGlass != 0);
+            hasSyncedWaveTelemetry_ = true;
+            syncedAudioBlend_ = std::clamp(pkt.audioBlend, 0.0f, 1.0f);
+            syncedBeat_ = std::clamp(pkt.beatEnergy, 0.0f, 1.0f);
+            for (int i = 0; i < 6; i++) syncedSpectrum_[i] = std::clamp(pkt.spectrum[i], 0.0f, 1.0f);
+            return;
+        }
+    }
+    hasSyncedWaveTelemetry_ = false;
+    liveThemeLiquidGlass_ = false;
+
     auto now = std::chrono::steady_clock::now();
     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPwCheck_).count() < 120 && hasFluidicWallTheme_) {
         return;
@@ -825,6 +887,7 @@ void FluidicIslandApp::RefreshFluidicWallTheme() {
                     pulseWallSec_ = D2D1::ColorF(((sHex >> 16) & 0xFF) / 255.0f, ((sHex >> 8) & 0xFF) / 255.0f, (sHex & 0xFF) / 255.0f, 1.0f);
                     liveThemeSynced_ = true;
                     liveThemePlaying_ = (lPlay != 0);
+                    liveThemeLiquidGlass_ = (lStyle == 0 || lStyle == 4 || lStyle == 7 || lStyle == 8 || lStyle == 9 || lStyle == 11 || lStyle == 12);
                     return;
                 }
             }
@@ -1189,8 +1252,18 @@ void FluidicIslandApp::Tick() {
     model.tabFadeAlpha = tabFadeAlpha_;
     model.dtSec = dt;
     model.mousePos = mouseDip_;
-    model.animTimeSec = animTimeSec_;
+    model.animTimeSec = std::fmod(static_cast<double>(GetTickCount64()) * 0.001, 43200.0);
     model.media = std::move(media);
+    model.hasSyncedWaves = (hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_);
+    model.liveThemeLiquidGlass = liveThemeLiquidGlass_;
+    model.syncedBeat = hasSyncedWaveTelemetry_ ? syncedBeat_ : model.media.beatEnergy;
+    model.syncedAudioBlend = hasSyncedWaveTelemetry_ ? syncedAudioBlend_ : (model.media.isPlaying ? 1.0f : 0.0f);
+    for (int i = 0; i < 6; i++) {
+        model.syncedSpectrum[i] = hasSyncedWaveTelemetry_ ? syncedSpectrum_[i] : model.media.spectrum[i];
+    }
+    if (hasSyncedWaveTelemetry_ && model.syncedBeat > model.media.beatEnergy) {
+        model.media.beatEnergy = model.syncedBeat;
+    }
     model.showLyrics = showLyrics_;
     if (showLyrics_ && activeTab_ == IslandTab::Media) {
         lyrics_.GetSnapshot(model.lyrics, model.lyricsLoading);
@@ -1379,15 +1452,16 @@ void FluidicIslandApp::Tick() {
         uia_.UpdateSnapshot(uiaRoot, std::move(uiaItems));
     }
 
-    bool needFast = expMoving || hideMoving || tuckMoving || hovMoving || dodgeMoving ||
+    bool needFast = !shouldHide && (expMoving || hideMoving || tuckMoving || hovMoving || dodgeMoving ||
                     cwMoving || chMoving || tabPillMoving || tabSlideMoving ||
                     pressMoving || volMoving || brMoving ||
                     expanded_ || (model.media.isPlaying && model.media.isMusic) || model.media.beatEnergy > 0.02f ||
+                    (hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_) ||
                     timer_.running || volumeToast_ > 0.0f || brightnessToast_ > 0.0f ||
                     micToast_ > 0.0f || btToast_ > 0.0f || statusToastAlpha_ > 0.0f ||
                     tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_ ||
                     overlay_.HasActiveVisuals() || morningBannerActive_ ||
-                    model.aiState.phase != AssistantPhase::Idle;
+                    model.aiState.phase != AssistantPhase::Idle);
     if (needFast && !fastTimerActive_) {
         EnsureFastTimer();
     } else if (!needFast && fastTimerActive_) {
