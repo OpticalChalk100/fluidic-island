@@ -373,6 +373,9 @@ private:
     mutable ThemePalette smoothPal_{};
     mutable D2D1_COLOR_F smoothAccent_{0.35f, 0.80f, 1.00f, 1.0f};
     mutable float eqBars_[6] = {0.2f, 0.4f, 0.3f, 0.5f, 0.25f, 0.35f};
+    mutable float smoothWaveSpec_[6]{};
+    mutable float smoothWaveBeat_ = 0.0f;
+    mutable float smoothWaveMix_ = 0.0f;
 
     uint64_t cachedArtVer_ = 0;
     ComPtr<ID2D1Bitmap> albumArt_;

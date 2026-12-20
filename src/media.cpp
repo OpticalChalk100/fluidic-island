@@ -1121,14 +1121,14 @@ void MediaController::AudioLoop() {
                 for (int b = 0; b < 6; b++) {
                     float norm = std::clamp(bands[b] / ref, 0.0f, 1.0f);
                     float shaped = std::pow(norm, 1.05f);
-                    float k = (shaped > smoothed[b]) ? 0.82f : 0.28f;
+                    float k = (shaped > smoothed[b]) ? 0.42f : 0.15f;
                     smoothed[b] += (shaped - smoothed[b]) * k;
                 }
                 float punchRaw = std::clamp((bands[0] * 0.68f + bands[1] * 0.30f + bands[4] * 0.20f) / ref, 0.0f, 1.35f);
-                avgBass += (punchRaw - avgBass) * 0.14f;
+                avgBass += (punchRaw - avgBass) * 0.12f;
                 float onset = std::max(0.0f, punchRaw - avgBass * 1.04f);
                 beatTarget = std::clamp(onset * 2.15f + smoothed[0] * 0.24f, 0.0f, 1.0f);
-                beatSmooth += (beatTarget - beatSmooth) * ((beatTarget > beatSmooth) ? 0.86f : 0.28f);
+                beatSmooth += (beatTarget - beatSmooth) * ((beatTarget > beatSmooth) ? 0.48f : 0.14f);
             }
         } else {
             silentTicks++;

@@ -1562,11 +1562,31 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     const float collapsedAmt = 1.0f - std::clamp(m.expandProgress, 0.0f, 1.0f);
     const float visMul = 0.36f + 0.64f * collapsedAmt;
 
-    const float beat = std::clamp(m.hasSyncedWaves ? m.syncedBeat : m.media.beatEnergy, 0.0f, 1.0f);
-    const float* spec = m.hasSyncedWaves ? m.syncedSpectrum : m.media.spectrum.data();
-    const float mix = m.hasSyncedWaves ? std::clamp(m.syncedAudioBlend, 0.0f, 1.0f)
-                                       : ((m.media.hasSession && m.media.isPlaying) ? 1.0f : 0.0f);
-    float beatPulse = 1.0f + std::clamp(beat * 0.68f, 0.0f, 0.52f);
+    const float rawBeat = std::clamp(m.hasSyncedWaves ? m.syncedBeat : m.media.beatEnergy, 0.0f, 1.0f);
+    const float* rawSpec = m.hasSyncedWaves ? m.syncedSpectrum : m.media.spectrum.data();
+    const float rawMix = m.hasSyncedWaves ? std::clamp(m.syncedAudioBlend, 0.0f, 1.0f)
+                                          : ((m.media.hasSession && m.media.isPlaying) ? 1.0f : 0.0f);
+    float dt = std::clamp(m.dtSec, 0.004f, 0.05f);
+    float atkK = 1.0f - std::exp(-dt * 12.5f);
+    float relK = 1.0f - std::exp(-dt * 4.8f);
+    for (int b = 0; b < 6; ++b) {
+        float target = std::clamp(rawSpec[b], 0.0f, 1.0f);
+        smoothWaveSpec_[b] += (target - smoothWaveSpec_[b]) * ((target > smoothWaveSpec_[b]) ? atkK : relK);
+    }
+    smoothWaveBeat_ += (rawBeat - smoothWaveBeat_) * ((rawBeat > smoothWaveBeat_) ? (1.0f - std::exp(-dt * 14.0f)) : (1.0f - std::exp(-dt * 4.6f)));
+    smoothWaveMix_  += (rawMix - smoothWaveMix_) * (1.0f - std::exp(-dt * ((rawMix > smoothWaveMix_) ? 6.0f : 3.5f)));
+
+    float roundedSpec[6]{};
+    for (int b = 0; b < 6; ++b) {
+        float prev = smoothWaveSpec_[std::max(0, b - 1)];
+        float next = smoothWaveSpec_[std::min(5, b + 1)];
+        roundedSpec[b] = 0.18f * prev + 0.64f * smoothWaveSpec_[b] + 0.18f * next;
+    }
+
+    const float beat = smoothWaveBeat_;
+    const float* spec = roundedSpec;
+    const float mix = smoothWaveMix_;
+    float beatPulse = 1.0f + std::clamp(beat * 0.55f, 0.0f, 0.42f);
 
     auto liftWaveCol = [](D2D1_COLOR_F c) {
         float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
@@ -1603,9 +1623,9 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     };
     float ampScale = 0.58f + 0.42f * collapsedAmt;
     RibbonDef ribbons[3] = {
-        {0.46f + (1.0f - collapsedAmt) * 0.26f, 0.17f * ampScale * beatPulse, 1.75f, 1.45f, 0.0f, false, 0.62f * ampScale, 0.36f, 0.48f},
-        {0.36f + (1.0f - collapsedAmt) * 0.28f, 0.14f * ampScale * beatPulse, 2.35f, -1.12f, 1.7f, true, 0.52f * ampScale, 0.26f, 0.38f},
-        {0.41f + (1.0f - collapsedAmt) * 0.26f, 0.11f * ampScale * beatPulse, 3.10f, 1.85f, 3.2f, false, 0.46f * ampScale, 0.18f, 0.30f},
+        {0.46f + (1.0f - collapsedAmt) * 0.26f, 0.17f * ampScale * beatPulse, 1.75f, 1.15f, 0.0f, false, 0.62f * ampScale, 0.36f, 0.48f},
+        {0.36f + (1.0f - collapsedAmt) * 0.28f, 0.14f * ampScale * beatPulse, 2.35f, -0.88f, 1.7f, true, 0.52f * ampScale, 0.26f, 0.38f},
+        {0.41f + (1.0f - collapsedAmt) * 0.26f, 0.11f * ampScale * beatPulse, 3.10f, 1.45f, 3.2f, false, 0.46f * ampScale, 0.18f, 0.30f},
     };
 
     auto drawWaveRibbon = [&](float baseFrac, float ampFrac, float cycles, float speed, float phaseOffset,
@@ -1617,13 +1637,13 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
             FAILED(d2dFactory_->CreatePathGeometry(waveCrest.Put())) || FAILED(waveCrest->Open(cSink.Put())))
             return;
 
-        const int segs = 32;
+        const int segs = 44;
         std::vector<D2D1_POINT_2F> pts(static_cast<size_t>(segs) + 1);
         for (int i = 0; i <= segs; i++) {
             float t = static_cast<float>(i) / static_cast<float>(segs);
             float ang = t * cycles * 6.2831853f + animSec * speed + phaseOffset;
             float calmOff = std::sin(ang) * (sh * ampFrac) +
-                            std::cos(ang * 0.50f - animSec * speed * 0.38f) * (sh * ampFrac * 0.30f);
+                            std::cos(ang * 0.50f - animSec * speed * 0.35f) * (sh * ampFrac * 0.32f);
             float calmCoord = sh * baseFrac + calmOff;
 
             float coord = calmCoord;
@@ -1634,11 +1654,11 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
                 float f = pos - static_cast<float>(i0);
                 float s = 0.5f - 0.5f * std::cos(f * 3.14159265f);
                 float sb = std::clamp(spec[i0] + (spec[i1] - spec[i0]) * s, 0.0f, 1.0f);
-                float specRipple = std::sin(t * 6.2831853f * 1.45f + animSec * (speed * 1.05f) + phaseOffset) * (sh * (0.022f + 0.036f * sb));
-                float beatLift = sh * beat * 0.13f;
-                float activeCoord = sh * (baseFrac + 0.20f)
-                                  + calmOff * (0.28f + 0.30f * beat)
-                                  - sb * (sh * specRiseFrac * 0.92f)
+                float specRipple = std::sin(t * 6.2831853f * 1.25f + animSec * (speed * 0.85f) + phaseOffset) * (sh * (0.015f + 0.024f * sb));
+                float beatLift = sh * beat * 0.12f;
+                float activeCoord = sh * (baseFrac + 0.18f)
+                                  + calmOff * 0.42f
+                                  - sb * (sh * specRiseFrac * 0.88f)
                                   - beatLift
                                   + specRipple;
                 coord = calmCoord + (activeCoord - calmCoord) * mix;

@@ -321,7 +321,7 @@ void FluidicIslandApp::EnsureFastTimer() {
         timerPeriodActive_ = false;
     }
     if (!fastTimerActive_ || fastTimerBattery_ != wantBat) {
-        SetTimer(hwnd_, TIMER_ANIM, wantBat ? 32 : 16, nullptr);
+        SetTimer(hwnd_, TIMER_ANIM, wantBat ? 25 : 16, nullptr);
         fastTimerActive_ = true;
         fastTimerBattery_ = wantBat;
     }
