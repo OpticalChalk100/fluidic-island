@@ -311,10 +311,6 @@ private:
     void FillRoundRect(const D2D1_RECT_F& r, float rad, D2D1_COLOR_F col);
     void StrokeRoundRect(const D2D1_RECT_F& r, float rad, D2D1_COLOR_F col, float w = 1.0f);
     void DrawGlassCard(const D2D1_RECT_F& r, float rad, const ThemePalette& pal, bool hovered = false);
-    void DrawSyncedLiquidWaves(const D2D1_RECT_F& bounds, float animSec,
-                               D2D1_COLOR_F accentA, D2D1_COLOR_F accentB,
-                               const float* specBands, float specBeat, float activeMix,
-                               float collapsedAmt);
     void DrawSparkline(const D2D1_RECT_F& r, const std::vector<float>& vals, D2D1_COLOR_F col, const ThemePalette& pal);
     void DrawRing(D2D1_POINT_2F center, float radius, float thickness, float pct01, D2D1_COLOR_F fg, D2D1_COLOR_F bg);
 
