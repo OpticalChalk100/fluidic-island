@@ -1256,7 +1256,7 @@ void IslandRenderer::Render(const RenderModel& m) {
             BuildNotchGeometry(box, earR, botR, false, rimGeo);
             // Continuous luminous neon rim halo at rest, boosted further by hover or music beats
             float beatGlow = (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
-            float auraK = 0.22f + beatGlow * 0.45f + hb * 0.45f;
+            float auraK = 0.22f + beatGlow * 0.60f + hb * 0.45f;
             if (rimGeo) {
                 brush_->SetColor(WithAlpha(accent, (pal.isLight ? 0.10f : 0.16f) * auraK));
                 dc_->DrawGeometry(rimGeo.Get(), brush_.Get(), 7.0f + hb * 2.0f);
@@ -1355,7 +1355,7 @@ void IslandRenderer::Render(const RenderModel& m) {
             }
 
             float beatGlow = (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
-            float auraK = 0.22f + beatGlow * 0.45f + hb * 0.45f;
+            float auraK = 0.22f + beatGlow * 0.60f + hb * 0.45f;
             StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.10f : 0.16f) * auraK), 7.0f + hb * 2.0f);
             StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.18f : 0.30f) * auraK), 3.6f + hb * 1.0f);
 
@@ -1567,14 +1567,14 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     const float rawMix = m.hasSyncedWaves ? std::clamp(m.syncedAudioBlend, 0.0f, 1.0f)
                                           : ((m.media.hasSession && m.media.isPlaying) ? 1.0f : 0.0f);
     float dt = std::clamp(m.dtSec, 0.004f, 0.05f);
-    float atkK = 1.0f - std::exp(-dt * 12.5f);
-    float relK = 1.0f - std::exp(-dt * 4.8f);
+    float atkK = 1.0f - std::exp(-dt * 28.0f);
+    float relK = 1.0f - std::exp(-dt * 8.5f);
     for (int b = 0; b < 6; ++b) {
         float target = std::clamp(rawSpec[b], 0.0f, 1.0f);
         smoothWaveSpec_[b] += (target - smoothWaveSpec_[b]) * ((target > smoothWaveSpec_[b]) ? atkK : relK);
     }
-    smoothWaveBeat_ += (rawBeat - smoothWaveBeat_) * ((rawBeat > smoothWaveBeat_) ? (1.0f - std::exp(-dt * 14.0f)) : (1.0f - std::exp(-dt * 4.6f)));
-    smoothWaveMix_  += (rawMix - smoothWaveMix_) * (1.0f - std::exp(-dt * ((rawMix > smoothWaveMix_) ? 6.0f : 3.5f)));
+    smoothWaveBeat_ += (rawBeat - smoothWaveBeat_) * ((rawBeat > smoothWaveBeat_) ? (1.0f - std::exp(-dt * 32.0f)) : (1.0f - std::exp(-dt * 9.0f)));
+    smoothWaveMix_  += (rawMix - smoothWaveMix_) * (1.0f - std::exp(-dt * ((rawMix > smoothWaveMix_) ? 7.5f : 4.2f)));
 
     float roundedSpec[6]{};
     for (int b = 0; b < 6; ++b) {
@@ -1586,7 +1586,7 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     const float beat = smoothWaveBeat_;
     const float* spec = roundedSpec;
     const float mix = smoothWaveMix_;
-    float beatPulse = 1.0f + std::clamp(beat * 0.55f, 0.0f, 0.42f);
+    float beatPulse = 1.0f + std::clamp(beat * 0.92f, 0.0f, 0.68f);
 
     auto liftWaveCol = [](D2D1_COLOR_F c) {
         float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
@@ -1623,9 +1623,9 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     };
     float ampScale = 0.58f + 0.42f * collapsedAmt;
     RibbonDef ribbons[3] = {
-        {0.46f + (1.0f - collapsedAmt) * 0.26f, 0.17f * ampScale * beatPulse, 1.75f, 1.15f, 0.0f, false, 0.62f * ampScale, 0.36f, 0.48f},
-        {0.36f + (1.0f - collapsedAmt) * 0.28f, 0.14f * ampScale * beatPulse, 2.35f, -0.88f, 1.7f, true, 0.52f * ampScale, 0.26f, 0.38f},
-        {0.41f + (1.0f - collapsedAmt) * 0.26f, 0.11f * ampScale * beatPulse, 3.10f, 1.45f, 3.2f, false, 0.46f * ampScale, 0.18f, 0.30f},
+        {0.46f + (1.0f - collapsedAmt) * 0.26f, 0.17f * ampScale * beatPulse, 1.75f, 1.32f, 0.0f, false, 0.62f * ampScale, 0.36f, 0.48f},
+        {0.36f + (1.0f - collapsedAmt) * 0.28f, 0.14f * ampScale * beatPulse, 2.35f, -1.02f, 1.7f, true, 0.52f * ampScale, 0.26f, 0.38f},
+        {0.41f + (1.0f - collapsedAmt) * 0.26f, 0.11f * ampScale * beatPulse, 3.10f, 1.68f, 3.2f, false, 0.46f * ampScale, 0.18f, 0.30f},
     };
 
     auto drawWaveRibbon = [&](float baseFrac, float ampFrac, float cycles, float speed, float phaseOffset,
@@ -1654,16 +1654,16 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
                 float f = pos - static_cast<float>(i0);
                 float s = 0.5f - 0.5f * std::cos(f * 3.14159265f);
                 float sb = std::clamp(spec[i0] + (spec[i1] - spec[i0]) * s, 0.0f, 1.0f);
-                float specRipple = std::sin(t * 6.2831853f * 1.25f + animSec * (speed * 0.85f) + phaseOffset) * (sh * (0.015f + 0.024f * sb));
-                float beatLift = sh * beat * 0.12f;
-                float activeCoord = sh * (baseFrac + 0.18f)
-                                  + calmOff * 0.42f
-                                  - sb * (sh * specRiseFrac * 0.88f)
+                float specRipple = std::sin(t * 6.2831853f * 1.35f + animSec * (speed * 0.95f) + phaseOffset) * (sh * (0.025f + 0.042f * sb));
+                float beatLift = sh * beat * 0.19f;
+                float activeCoord = sh * (baseFrac + 0.25f)
+                                  + calmOff * (0.38f + 0.32f * beat)
+                                  - sb * (sh * specRiseFrac * 1.10f)
                                   - beatLift
                                   + specRipple;
                 coord = calmCoord + (activeCoord - calmCoord) * mix;
             }
-            coord = std::clamp(coord, sh * 0.06f, sh * 0.94f);
+            coord = std::clamp(coord, sh * 0.045f, sh * 0.955f);
             pts[i] = D2D1_POINT_2F{box.left + t * sw, box.top + coord};
         }
 
@@ -1727,13 +1727,13 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
         }
 
         if (effCrest > 0.01f) {
-            float cPulse = 0.88f + 0.42f * beat;
+            float cPulse = 0.86f + 0.56f * beat;
             D2D1_COLOR_F midCol = LerpCol(cL, cR, 0.5f);
-            brush_->SetColor(D2D1::ColorF(midCol.r, midCol.g, midCol.b, std::clamp(effCrest * 0.44f * cPulse, 0.08f, 0.48f)));
-            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 2.8f + 0.70f * beat);
-            D2D1_COLOR_F hiCol = LerpCol(midCol, {1.0f, 1.0f, 1.0f, 1.0f}, 0.16f + 0.12f * beat);
-            brush_->SetColor(D2D1::ColorF(hiCol.r, hiCol.g, hiCol.b, std::clamp(effCrest * 0.62f * cPulse, 0.14f, 0.68f)));
-            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 1.35f + 0.55f * beat);
+            brush_->SetColor(D2D1::ColorF(midCol.r, midCol.g, midCol.b, std::clamp(effCrest * 0.44f * cPulse, 0.08f, 0.52f)));
+            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 2.8f + 0.88f * beat);
+            D2D1_COLOR_F hiCol = LerpCol(midCol, {1.0f, 1.0f, 1.0f, 1.0f}, 0.17f + 0.15f * beat);
+            brush_->SetColor(D2D1::ColorF(hiCol.r, hiCol.g, hiCol.b, std::clamp(effCrest * 0.62f * cPulse, 0.14f, 0.74f)));
+            dc_->DrawGeometry(waveCrest.Get(), brush_.Get(), 1.35f + 0.76f * beat);
         }
     };
 
