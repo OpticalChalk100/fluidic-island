@@ -1105,30 +1105,30 @@ void MediaController::AudioLoop() {
             }
 
             if (frameMax > rollingPeak) {
-                rollingPeak += (frameMax - rollingPeak) * 0.26f;
+                rollingPeak += (frameMax - rollingPeak) * 0.34f;
             } else {
-                rollingPeak = std::max(0.018f, rollingPeak * 0.992f);
+                rollingPeak = std::max(0.014f, rollingPeak * 0.985f);
             }
 
             float beatTarget = 0.0f;
             if (frameMax < 0.0008f) {
                 for (int b = 0; b < 6; b++) {
-                    smoothed[b] *= 0.72f;
+                    smoothed[b] *= 0.70f;
                 }
-                beatSmooth *= 0.72f;
+                beatSmooth *= 0.70f;
             } else {
-                float ref = std::max(0.018f, rollingPeak * 0.90f);
+                float ref = std::max(0.014f, rollingPeak * 0.76f);
                 for (int b = 0; b < 6; b++) {
                     float norm = std::clamp(bands[b] / ref, 0.0f, 1.0f);
-                    float shaped = std::pow(norm, 1.32f);
-                    float k = (shaped > smoothed[b]) ? 0.76f : 0.25f;
+                    float shaped = std::pow(norm, 0.72f);
+                    float k = (shaped > smoothed[b]) ? 0.90f : 0.34f;
                     smoothed[b] += (shaped - smoothed[b]) * k;
                 }
-                float punchRaw = std::clamp((bands[0] * 0.65f + bands[1] * 0.30f + bands[4] * 0.25f) / ref, 0.0f, 1.3f);
-                avgBass += (punchRaw - avgBass) * 0.14f;
-                float onset = std::max(0.0f, punchRaw - avgBass * 1.05f);
-                beatTarget = std::clamp(onset * 1.85f + smoothed[0] * 0.35f, 0.0f, 1.0f);
-                beatSmooth += (beatTarget - beatSmooth) * ((beatTarget > beatSmooth) ? 0.80f : 0.28f);
+                float punchRaw = std::clamp((bands[0] * 0.72f + bands[1] * 0.32f + bands[4] * 0.25f) / ref, 0.0f, 1.4f);
+                avgBass += (punchRaw - avgBass) * 0.10f;
+                float onset = std::max(0.0f, punchRaw - avgBass * 0.85f);
+                beatTarget = std::clamp(onset * 2.95f + smoothed[0] * 0.52f, 0.0f, 1.0f);
+                beatSmooth += (beatTarget - beatSmooth) * ((beatTarget > beatSmooth) ? 0.94f : 0.36f);
             }
         } else {
             silentTicks++;
