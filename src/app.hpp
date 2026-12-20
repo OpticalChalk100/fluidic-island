@@ -101,9 +101,12 @@ public:
     bool islandDragMoved_ = false;
     POINT dragStartScreenPx_{};
     float dragStartOffsetDip_ = 0.0f;
+    std::chrono::steady_clock::time_point lastDragEnd_{};
+    HitZone dragPendingHit_{};
 
     bool CheckBrowserDodgeActive();
     float ComputeTargetDodgeDip();
+    void ResetIslandPosition();
 
     WorkspaceStore& GetStore() { return store_; }
     void RegisterContextMenu();

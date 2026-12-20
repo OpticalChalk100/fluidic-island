@@ -32,6 +32,7 @@ constexpr int HOTKEY_PANIC_STOP = 1009;
 constexpr int HOTKEY_TOGGLE_SHORT = 1010;
 constexpr int HOTKEY_DICTATE_SHORT = 1011;
 constexpr int HOTKEY_POINT_SHORT = 1012;
+constexpr int HOTKEY_RESET_POS = 1013;
 
 constexpr UINT CMD_TRAY_OPEN = 2001;
 constexpr UINT CMD_TRAY_THEME = 2002;
@@ -40,6 +41,7 @@ constexpr UINT CMD_TRAY_POS = 2004;
 constexpr UINT CMD_TRAY_MIC = 2005;
 constexpr UINT CMD_TRAY_AUTOSTART = 2006;
 constexpr UINT CMD_TRAY_QUIT = 2007;
+constexpr UINT CMD_TRAY_RESET_POS = 2008;
 
 std::wstring UrlEncode(const std::wstring& w) {
     std::string u = WideToUtf8(w);
@@ -144,6 +146,7 @@ FluidicIslandApp::~FluidicIslandApp() {
         UnregisterHotKey(hwnd_, HOTKEY_TOGGLE_SHORT);
         UnregisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT);
         UnregisterHotKey(hwnd_, HOTKEY_POINT_SHORT);
+        UnregisterHotKey(hwnd_, HOTKEY_RESET_POS);
         RemoveTrayIcon();
     }
     if (trayIcon_) {
@@ -200,6 +203,7 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     RegisterHotKey(hwnd_, HOTKEY_TOGGLE_SHORT, MOD_ALT, VK_OEM_3); // Alt+` expand/collapse
     RegisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT, MOD_ALT, 'X');     // Alt+X dictate
     RegisterHotKey(hwnd_, HOTKEY_POINT_SHORT, MOD_ALT, 'Q');       // Alt+Q point & lasso
+    RegisterHotKey(hwnd_, HOTKEY_RESET_POS, MOD_CONTROL | MOD_ALT, 'R'); // Ctrl+Alt+R reset island position
 
     overlay_.Init(hInst_);
     AssistantCallbacks acb;
@@ -480,10 +484,28 @@ bool FluidicIslandApp::CheckBrowserDodgeActive() {
 
 float FluidicIslandApp::ComputeTargetDodgeDip() {
     auto s = store_.GetSettings();
-    if (s.posMode == 2 || s.posMode == 6) return maxDodgeDip_;
-    if (s.posMode == 3 || s.posMode == 4) return -maxDodgeDip_;
-    if (s.posMode == 1 || s.posMode == 5) return 0.0f;
-    return CheckBrowserDodgeActive() ? browserOffsetDip_ : 0.0f;
+    float base = 0.0f;
+    if (s.posMode == 2 || s.posMode == 6) base = maxDodgeDip_;
+    else if (s.posMode == 3 || s.posMode == 4) base = -maxDodgeDip_;
+    float monDipW = static_cast<float>(monRight_ - monLeft_) / dpiScale_;
+    float halfW = std::max(110.0f, collapsedWSpring_.val * 0.5f);
+    float maxTravel = std::max(0.0f, monDipW * 0.5f - halfW - 10.0f);
+    return std::clamp(base + browserOffsetDip_, -maxTravel, maxTravel);
+}
+
+void FluidicIslandApp::ResetIslandPosition() {
+    if (std::fabs(browserOffsetDip_) < 0.5f) {
+        ShowToast(L"Already at Default Position");
+        EnsureFastTimer();
+        Tick();
+        return;
+    }
+    browserOffsetDip_ = 0.0f;
+    draggingIsland_ = false;
+    islandDragMoved_ = false;
+    ShowToast(L"Position Reset");
+    EnsureFastTimer();
+    Tick();
 }
 
 void FluidicIslandApp::SetExpanded(bool expand) {
@@ -757,6 +779,9 @@ void FluidicIslandApp::ShowTrayMenu() {
     AppendMenuW(menu, MF_STRING, CMD_TRAY_THEME, themeLbl.c_str());
     AppendMenuW(menu, MF_STRING | (s.dockedNotch ? MF_CHECKED : 0), CMD_TRAY_SHAPE, L"Top-Docked Notch (uncheck for Floating Pill)");
     AppendMenuW(menu, MF_STRING, CMD_TRAY_POS, posLbl.c_str());
+    if (std::fabs(browserOffsetDip_) > 1.0f) {
+        AppendMenuW(menu, MF_STRING, CMD_TRAY_RESET_POS, L"Reset Island Position (Ctrl+Alt+R)");
+    }
     AppendMenuW(menu, MF_STRING, CMD_TRAY_MIC, L"Toggle Mic Mute (Ctrl+Alt+M)");
     AppendMenuW(menu, MF_STRING | (s.launchAtLogin ? MF_CHECKED : 0), CMD_TRAY_AUTOSTART, L"Launch at Windows Sign-in");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1213,7 +1238,9 @@ void FluidicIslandApp::Tick() {
         }
         leaveStart_ = now;
         bool scrollOverlayBlocking = (volumeToast_ > 0.15f || brightnessToast_ > 0.15f || scrollOverlayAlpha_ > 0.08f);
-        if (!expanded_ && s.autoExpandOnHover && !scrollOverlayBlocking &&
+        bool recentDragBlocking = draggingIsland_ ||
+            (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastDragEnd_).count() < 500);
+        if (!expanded_ && s.autoExpandOnHover && !scrollOverlayBlocking && !recentDragBlocking &&
             std::chrono::duration_cast<std::chrono::milliseconds>(now - hoverStart_).count() > 210) {
             SetExpanded(true);
         }
@@ -2356,6 +2383,8 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (expanded_) SetExpanded(false);
                 EnsureFastTimer();
                 Tick();
+            } else if (wp == HOTKEY_RESET_POS) {
+                ResetIslandPosition();
             }
             return 0;
         }
@@ -2378,6 +2407,10 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 hz.action != HitAction::PasteNoteFromClip && hz.action != HitAction::AiStartEdit) {
                 ExitEditMode(true);
             }
+            if ((GetKeyState(VK_CONTROL) & 0x8000) || (GetKeyState(VK_MENU) & 0x8000)) {
+                ResetIslandPosition();
+                return 0;
+            }
             if (hz.action == HitAction::VolumeBar || hz.action == HitAction::MediaSeek) {
                 draggingAction_ = hz.action;
                 draggingRect_ = hz.rect;
@@ -2390,10 +2423,10 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 dragStartPx_ = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
                 shelfDragTriggered_ = false;
                 SetCapture(hwnd_);
-            } else if (hz.action == HitAction::ToggleExpand && !expanded_ &&
-                       store_.GetSettings().posMode == 0 && CheckBrowserDodgeActive()) {
+            } else if (!expanded_ && hz.action != HitAction::None) {
                 draggingIsland_ = true;
                 islandDragMoved_ = false;
+                dragPendingHit_ = hz;
                 GetCursorPos(&dragStartScreenPx_);
                 dragStartOffsetDip_ = browserOffsetDip_;
                 SetCapture(hwnd_);
@@ -2415,12 +2448,15 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
                 }
                 if (islandDragMoved_) {
+                    auto sCur = store_.GetSettings();
+                    float base = (sCur.posMode == 2 || sCur.posMode == 6) ? maxDodgeDip_
+                               : ((sCur.posMode == 3 || sCur.posMode == 4) ? -maxDodgeDip_ : 0.0f);
                     float monDipW = static_cast<float>(monRight_ - monLeft_) / dpiScale_;
                     float halfW = std::max(110.0f, collapsedWSpring_.val * 0.5f);
                     float maxTravel = std::max(0.0f, monDipW * 0.5f - halfW - 10.0f);
                     browserOffsetDip_ = std::clamp(dragStartOffsetDip_ + static_cast<float>(dx) / dpiScale_,
-                                                   -maxTravel, maxTravel);
-                    dodgeSpring_.Snap(browserOffsetDip_);
+                                                   -maxTravel - base, maxTravel - base);
+                    dodgeSpring_.Snap(base + browserOffsetDip_);
                     Tick();
                 }
             } else if (draggingAction_ == HitAction::VolumeBar || draggingAction_ == HitAction::MediaSeek) {
@@ -2450,12 +2486,17 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             pressSpring_.target = 0.0f;
             if (draggingIsland_) {
                 bool wasDragged = islandDragMoved_;
+                HitZone pending = dragPendingHit_;
+                dragPendingHit_ = {};
                 draggingIsland_ = false;
                 islandDragMoved_ = false;
                 ReleaseCapture();
                 SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-                if (!wasDragged && !expanded_) {
-                    SetExpanded(true);
+                if (wasDragged) {
+                    hoverStart_ = std::chrono::steady_clock::now();
+                    lastDragEnd_ = hoverStart_;
+                } else if (!expanded_ && pending.action != HitAction::None) {
+                    HandleHit(pending, static_cast<float>(GET_X_LPARAM(lp)) / dpiScale_);
                     Tick();
                 }
             }
@@ -2479,8 +2520,14 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
 
+        case WM_XBUTTONDOWN:
+            ResetIslandPosition();
+            return 0;
+
         case WM_MBUTTONDOWN:
-            if (!expanded_) {
+            if (wp & MK_CONTROL) {
+                ResetIslandPosition();
+            } else if (!expanded_) {
                 media_.PlayPause();
                 EnsureFastTimer();
                 Tick();
@@ -2625,11 +2672,15 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case CMD_TRAY_POS: {
                     auto s = store_.GetSettings();
                     s.posMode = (s.posMode + 1) % 3;
+                    browserOffsetDip_ = 0.0f;
                     store_.UpdateSettings(s);
                     EnsureFastTimer();
                     Tick();
                     break;
                 }
+                case CMD_TRAY_RESET_POS:
+                    ResetIslandPosition();
+                    break;
                 case CMD_TRAY_MIC: {
                     bool muted = media_.ToggleMicMute();
                     micToast_ = 1.8f;
