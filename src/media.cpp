@@ -1000,7 +1000,7 @@ void MediaController::AudioLoop() {
     int devCheckTicks = 0;
     int silentTicks = 0;
 
-    while (WaitForSingleObject(stopEvent_, 16) == WAIT_TIMEOUT) {
+    while (WaitForSingleObject(stopEvent_, (silentTicks > 40) ? 40 : 8) == WAIT_TIMEOUT) {
         if (!enumerator) {
             CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(enumerator.Put()));
         }

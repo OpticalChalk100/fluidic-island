@@ -1558,7 +1558,7 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
     const float sh = box.bottom - box.top;
     if (sw <= 4.0f || sh <= 4.0f) return;
 
-    const float animSec = static_cast<float>(std::fmod(static_cast<double>(GetTickCount64()) * 0.001, 43200.0));
+    const float animSec = static_cast<float>(std::fmod(m.animTimeSec, 43200.0));
     const float collapsedAmt = 1.0f - std::clamp(m.expandProgress, 0.0f, 1.0f);
     const float visMul = 0.36f + 0.64f * collapsedAmt;
 

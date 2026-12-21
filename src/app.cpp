@@ -309,22 +309,7 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
 
 void FluidicIslandApp::EnsureFastTimer() {
     if (!hwnd_) return;
-    SYSTEM_POWER_STATUS sps{};
-    bool wantBat = (GetSystemPowerStatus(&sps) && sps.ACLineStatus == 0);
-    if (!wantBat) {
-        if (!timerPeriodActive_) {
-            timeBeginPeriod(1);
-            timerPeriodActive_ = true;
-        }
-    } else if (timerPeriodActive_) {
-        timeEndPeriod(1);
-        timerPeriodActive_ = false;
-    }
-    if (!fastTimerActive_ || fastTimerBattery_ != wantBat) {
-        SetTimer(hwnd_, TIMER_ANIM, wantBat ? 25 : 16, nullptr);
-        fastTimerActive_ = true;
-        fastTimerBattery_ = wantBat;
-    }
+    fastTimerActive_ = true;
 }
 
 void FluidicIslandApp::RefreshWallpaperAccentAsync() {
@@ -828,9 +813,25 @@ void FluidicIslandApp::AddShelfFile(const std::wstring& file) {
 
 int FluidicIslandApp::Run() {
     MSG msg{};
-    while (GetMessageW(&msg, nullptr, 0, 0)) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+    for (;;) {
+        if (!fastTimerActive_) {
+            BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+            if (gm <= 0) break;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) return static_cast<int>(msg.wParam);
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (!fastTimerActive_) continue;
+            Tick();
+            auto t0 = std::chrono::steady_clock::now();
+            HRESULT hr = DwmFlush();
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            if (FAILED(hr) || ms < 4) Sleep(16);
+        }
     }
     return static_cast<int>(msg.wParam);
 }
@@ -1031,7 +1032,8 @@ void FluidicIslandApp::Tick() {
     float dt = std::chrono::duration<float>(now - lastFrame_).count();
     lastFrame_ = now;
     dt = std::clamp(dt, 0.001f, 0.05f);
-    animTimeSec_ = (double)GetTickCount64() * 0.001;
+    static const auto sAnimOrigin = std::chrono::steady_clock::now();
+    animTimeSec_ = std::fmod(std::chrono::duration<double>(now - sAnimOrigin).count(), 43200.0);
 
     if (timer_.running) {
         if (timer_.stopwatch) {
@@ -1294,7 +1296,7 @@ void FluidicIslandApp::Tick() {
     model.tabFadeAlpha = tabFadeAlpha_;
     model.dtSec = dt;
     model.mousePos = mouseDip_;
-    model.animTimeSec = std::fmod(static_cast<double>(GetTickCount64()) * 0.001, 43200.0);
+    model.animTimeSec = animTimeSec_;
     model.media = std::move(media);
     model.hasSyncedWaves = (hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_);
     model.liveThemeLiquidGlass = liveThemeLiquidGlass_;
