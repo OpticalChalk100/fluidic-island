@@ -120,20 +120,32 @@ struct Spring {
 
     void Snap(float v) { val = target = v; vel = 0.0f; }
 
-    // Critically damped on close (zeta=1.0), slight physical bounce on open (zeta=0.76)
+    // Critically damped on close (zeta=0.96), smooth organic settle on open (zeta=0.84)
     bool Step(float dt, float freq = 16.0f, float zeta = 0.78f) {
-        dt = std::clamp(dt, 0.001f, 0.016f); // ~60fps sub-stepping for smoother motion
-        float x = val - target;
-        if (std::fabs(x) < 0.02f && std::fabs(vel) < 0.1f) {
+        dt = std::clamp(dt, 0.001f, 0.033f);
+        float scale = std::max(1.0f, std::fabs(target));
+        float epsX = 0.0015f * scale;
+        float epsV = 0.015f * scale;
+        int steps = (dt > 0.009f) ? 2 : 1;
+        float h = dt / static_cast<float>(steps);
+        float k = freq * freq;
+        float c = 2.0f * zeta * freq;
+        for (int s = 0; s < steps; ++s) {
+            float x = val - target;
+            if (std::fabs(x) < epsX && std::fabs(vel) < epsV) {
+                val = target;
+                vel = 0.0f;
+                return false;
+            }
+            float acc = -k * x - c * vel;
+            vel += acc * h;
+            val += vel * h;
+        }
+        if (std::fabs(val - target) < epsX && std::fabs(vel) < epsV) {
             val = target;
             vel = 0.0f;
             return false;
         }
-        float k = freq * freq;
-        float c = 2.0f * zeta * freq;
-        float acc = -k * x - c * vel;
-        vel += acc * dt;
-        val += vel * dt;
         return true;
     }
 };

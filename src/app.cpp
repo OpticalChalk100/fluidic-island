@@ -1031,7 +1031,12 @@ void FluidicIslandApp::Tick() {
     auto now = std::chrono::steady_clock::now();
     float dt = std::chrono::duration<float>(now - lastFrame_).count();
     lastFrame_ = now;
-    dt = std::clamp(dt, 0.001f, 0.05f);
+    static bool sPrevFast = false;
+    if (!sPrevFast && fastTimerActive_) {
+        dt = std::min(dt, 0.016f);
+    }
+    sPrevFast = fastTimerActive_;
+    dt = std::clamp(dt, 0.001f, 0.033f);
     static const auto sAnimOrigin = std::chrono::steady_clock::now();
     animTimeSec_ = std::fmod(std::chrono::duration<double>(now - sAnimOrigin).count(), 43200.0);
 
@@ -1143,7 +1148,7 @@ void FluidicIslandApp::Tick() {
         hideSpring_.target = 0.0f;
     }
 
-    bool expMoving = expandSpring_.Step(dt, expanded_ ? 14.0f : 16.0f, expanded_ ? 0.72f : 0.88f);
+    bool expMoving = expandSpring_.Step(dt, expanded_ ? 11.5f : 13.5f, expanded_ ? 0.84f : 0.96f);
     bool hideMoving = hideSpring_.Step(dt, 14.0f, 0.85f);
 
     dodgeSpring_.target = ComputeTargetDodgeDip();

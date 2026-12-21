@@ -1235,6 +1235,10 @@ void IslandRenderer::Render(const RenderModel& m) {
         float hb = std::clamp(m.hoverBoost, 0.0f, 1.0f);
         D2D1_COLOR_F neonCore = LerpCol(accent, D2D1::ColorF(1, 1, 1, 1), 0.28f);
         D2D1_COLOR_F borderTopCol = LerpCol(pal.borderTop, WithAlpha(neonCore, 0.95f), hb * 0.82f);
+        ComPtr<ID2D1PathGeometry> bodyGeo, rimGeo;
+        ComPtr<ID2D1RoundedRectangleGeometry> pillGeo;
+        ID2D1Geometry* activeClipGeo = nullptr;
+        D2D1_RECT_F activeClipBounds = box;
 
         if (useNotch) {
             float earR = (m.isStripMode ? 7.0f : (11.0f + (18.0f - 11.0f) * ec)) * (1.0f - tk) + 2.6f * tk;
@@ -1252,7 +1256,6 @@ void IslandRenderer::Render(const RenderModel& m) {
                 }
             }
 
-            ComPtr<ID2D1PathGeometry> bodyGeo, rimGeo;
             BuildNotchGeometry(box, earR, botR, false, rimGeo);
             // Continuous luminous neon rim halo at rest, boosted further by hover or music beats
             float beatGlow = (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying) ? std::clamp(m.media.beatEnergy, 0.0f, 1.0f) : 0.0f;
@@ -1266,6 +1269,8 @@ void IslandRenderer::Render(const RenderModel& m) {
 
             if (BuildNotchGeometry(box, earR, botR, true, bodyGeo)) {
                 D2D1_RECT_F clipBounds{box.left - earR - 2.0f, box.top, box.right + earR + 2.0f, box.bottom + 2.0f};
+                activeClipGeo = bodyGeo.Get();
+                activeClipBounds = clipBounds;
                 if (clipLayer_) {
                     dc_->PushLayer(D2D1::LayerParameters(clipBounds, bodyGeo.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), clipLayer_.Get());
                     FillLinearGradientGeometry(bodyGeo.Get(), box, pal.bgTop, pal.bgMid, pal.bgBot);
@@ -1359,8 +1364,9 @@ void IslandRenderer::Render(const RenderModel& m) {
             StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.10f : 0.16f) * auraK), 7.0f + hb * 2.0f);
             StrokeRoundRect(box, radius, WithAlpha(accent, (pal.isLight ? 0.18f : 0.30f) * auraK), 3.6f + hb * 1.0f);
 
-            ComPtr<ID2D1RoundedRectangleGeometry> pillGeo;
             if (SUCCEEDED(d2dFactory_->CreateRoundedRectangleGeometry(D2D1::RoundedRect(box, radius, radius), pillGeo.Put()))) {
+                activeClipGeo = pillGeo.Get();
+                activeClipBounds = box;
                 if (clipLayer_) {
                     dc_->PushLayer(D2D1::LayerParameters(box, pillGeo.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE), clipLayer_.Get());
                     FillLinearGradientGeometry(pillGeo.Get(), box, pal.bgTop, pal.bgMid, pal.bgBot);
@@ -1428,10 +1434,14 @@ void IslandRenderer::Render(const RenderModel& m) {
             }
         }
 
-        // Cross-fade & morph tucked sliver <-> collapsed <-> expanded seamlessly with zero dead frames
-        float collapsedAlpha = std::clamp(1.0f - ec * 3.6f, 0.0f, 1.0f) * std::clamp(1.0f - tk * 2.5f, 0.0f, 1.0f);
-        float sliverAlpha = std::clamp((tk - 0.35f) / 0.55f, 0.0f, 1.0f) * std::clamp(1.0f - ec * 4.0f, 0.0f, 1.0f);
-        float expandedAlpha = std::clamp((ec - 0.16f) / 0.42f, 0.0f, 1.0f);
+        // Smooth S-curve cross-fade & scaled fixed-layout morph so controls never squish during open/close
+        auto smooth01 = [](float t) {
+            t = std::clamp(t, 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        };
+        float collapsedAlpha = smooth01(1.0f - ec / 0.30f) * smooth01(1.0f - tk / 0.40f);
+        float sliverAlpha = smooth01((tk - 0.35f) / 0.55f) * smooth01(1.0f - ec / 0.25f);
+        float expandedAlpha = smooth01((ec - 0.34f) / 0.54f);
 
         if (sliverAlpha > 0.02f) {
             bool pushed = false;
@@ -1456,14 +1466,30 @@ void IslandRenderer::Render(const RenderModel& m) {
             if (pushed) dc_->PopLayer();
         }
 
-        if (expandedAlpha > 0.02f) {
+        if (expandedAlpha > 0.015f) {
+            bool isSettled = (ec > 0.985f && std::fabs(e - 1.0f) < 0.015f);
+            float panelCx = (box.left + box.right) * 0.5f;
+            float panelTop = bottomAnchor ? (box.bottom - 280.0f) : box.top;
+            D2D1_RECT_F virtualPanel = isSettled
+                ? box
+                : D2D1_RECT_F{panelCx - 300.0f, panelTop, panelCx + 300.0f, panelTop + 280.0f};
+            D2D1_POINT_2F anchorPt{panelCx, bottomAnchor ? box.bottom : box.top};
+            float sc = isSettled ? 1.0f : std::clamp(w / 600.0f, 0.72f, 1.02f);
+            D2D1::Matrix3x2F xform = (sc < 0.999f) ? D2D1::Matrix3x2F::Scale(sc, sc, anchorPt) : D2D1::Matrix3x2F::Identity();
+
             bool pushed = false;
-            if (expandedAlpha < 0.99f && contentLayer_) {
-                dc_->PushLayer(D2D1::LayerParameters(box, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            if ((!isSettled || expandedAlpha < 0.99f) && contentLayer_) {
+                dc_->PushLayer(D2D1::LayerParameters(activeClipBounds, activeClipGeo, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                                      D2D1::IdentityMatrix(), expandedAlpha), contentLayer_.Get());
                 pushed = true;
             }
-            DrawExpanded(m, box);
+            if (sc < 0.999f) {
+                dc_->SetTransform(xform);
+                DrawExpanded(m, virtualPanel);
+                dc_->SetTransform(D2D1::IdentityMatrix());
+            } else {
+                DrawExpanded(m, virtualPanel);
+            }
             if (pushed) dc_->PopLayer();
         }
     }
@@ -2141,22 +2167,21 @@ void IslandRenderer::DrawExpanded(const RenderModel& m, const D2D1_RECT_F& panel
     AddHit(closeBtn, HitAction::ToggleExpand, 0);
 
     float ec = std::clamp(m.expandProgress, 0.0f, 1.0f);
-    float bodyOpenAlpha = std::clamp((ec - 0.25f) / 0.50f, 0.0f, 1.0f);
-    float combinedAlpha = std::clamp(bodyOpenAlpha * m.tabFadeAlpha, 0.0f, 1.0f);
-    if (combinedAlpha < 0.02f) return;
+    if (ec < 0.33f) return;
 
     D2D1_RECT_F body{panel.left + pad, tabTrack.bottom + 10.0f, panel.right - pad, panel.bottom - 14.0f};
     bool pushedFade = false;
-    if (combinedAlpha < 0.99f && clipLayer_) {
+    if (m.tabFadeAlpha < 0.99f && clipLayer_) {
         dc_->PushLayer(D2D1::LayerParameters(body, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                             D2D1::IdentityMatrix(), combinedAlpha),
+                                             D2D1::IdentityMatrix(), std::clamp(m.tabFadeAlpha, 0.0f, 1.0f)),
                        clipLayer_.Get());
         pushedFade = true;
     }
-    float slideY = (1.0f - bodyOpenAlpha) * -10.0f;
-    bool hasTransform = (std::fabs(m.tabSlideOffset) > 0.2f || std::fabs(slideY) > 0.2f);
+    D2D1_MATRIX_3X2_F prevXform{};
+    bool hasTransform = (std::fabs(m.tabSlideOffset) > 0.2f);
     if (hasTransform) {
-        dc_->SetTransform(D2D1::Matrix3x2F::Translation(m.tabSlideOffset, slideY));
+        dc_->GetTransform(&prevXform);
+        dc_->SetTransform(D2D1::Matrix3x2F::Translation(m.tabSlideOffset, 0.0f) * prevXform);
     }
 
     switch (m.activeTab) {
@@ -2171,7 +2196,7 @@ void IslandRenderer::DrawExpanded(const RenderModel& m, const D2D1_RECT_F& panel
         default: break;
     }
 
-    if (hasTransform) dc_->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (hasTransform) dc_->SetTransform(prevXform);
     if (pushedFade) dc_->PopLayer();
 
     if (m.statusToastAlpha > 0.02f && !m.statusToast.empty()) {
