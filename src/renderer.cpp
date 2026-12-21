@@ -1325,7 +1325,7 @@ void IslandRenderer::Render(const RenderModel& m) {
                             }
                         }
                     }
-                    if (pal.isGlass || m.hasSyncedWaves || (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying && m.media.isMusic)) {
+                    if (ec < 0.35f && (pal.isGlass || m.hasSyncedWaves || (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying && m.media.isMusic))) {
                         DrawWaveGlass(m, box);
                     }
                     dc_->PopLayer();
@@ -1409,7 +1409,7 @@ void IslandRenderer::Render(const RenderModel& m) {
                             }
                         }
                     }
-                    if (pal.isGlass || m.hasSyncedWaves || (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying && m.media.isMusic)) {
+                    if (ec < 0.35f && (pal.isGlass || m.hasSyncedWaves || (m.settings.pulseToMusic && m.media.hasSession && m.media.isPlaying && m.media.isMusic))) {
                         DrawWaveGlass(m, box);
                     }
                     dc_->PopLayer();
@@ -1586,7 +1586,9 @@ void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
 
     const float animSec = static_cast<float>(std::fmod(m.animTimeSec, 43200.0));
     const float collapsedAmt = 1.0f - std::clamp(m.expandProgress, 0.0f, 1.0f);
-    const float visMul = 0.36f + 0.64f * collapsedAmt;
+    const float waveT = std::clamp(1.0f - std::clamp(m.expandProgress, 0.0f, 1.0f) / 0.35f, 0.0f, 1.0f);
+    const float visMul = waveT * waveT * (3.0f - 2.0f * waveT);
+    if (visMul < 0.01f) return;
 
     const float rawBeat = std::clamp(m.hasSyncedWaves ? m.syncedBeat : m.media.beatEnergy, 0.0f, 1.0f);
     const float* rawSpec = m.hasSyncedWaves ? m.syncedSpectrum : m.media.spectrum.data();
