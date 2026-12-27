@@ -2120,7 +2120,7 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
                     std::wstring fp = fPath;
                     std::thread([this, fp]() {
                         if (vault_.AddFolder(fp)) ShowToast(L"Folder indexed into Vault");
-                        PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+                        if (IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
                     }).detach();
                 }
                 CoTaskMemFree(pidl);
@@ -2130,13 +2130,13 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
         case HitAction::AiToggleFolder:
             std::thread([this, idx = static_cast<size_t>(hz.payload)]() {
                 vault_.ToggleFolder(idx);
-                PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+                if (IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
             }).detach();
             break;
         case HitAction::AiRemoveFolder:
             std::thread([this, idx = static_cast<size_t>(hz.payload)]() {
                 vault_.RemoveFolder(idx);
-                PostMessageW(hwnd_, WM_APP + 220, 0, 0);
+                if (IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
             }).detach();
             break;
         case HitAction::AiAddWatchFromClip: {
@@ -2433,7 +2433,9 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 hz.action != HitAction::PasteNoteFromClip && hz.action != HitAction::AiStartEdit) {
                 ExitEditMode(true);
             }
-            if ((GetKeyState(VK_CONTROL) & 0x8000) || (GetKeyState(VK_MENU) & 0x8000)) {
+            bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool altDown  = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            if ((!expanded_ && (ctrlDown || altDown)) || (ctrlDown && altDown)) {
                 ResetIslandPosition();
                 return 0;
             }

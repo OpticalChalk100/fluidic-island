@@ -284,7 +284,7 @@ bool IsFluidicOwnWindow(HWND h) {
     return _wcsicmp(cls, L"FluidicIslandStageWnd") == 0 ||
            _wcsicmp(cls, L"FluidicOverlayWnd") == 0 ||
            _wcsicmp(cls, L"FluidicWallDockWnd") == 0 ||
-           _wcsicmp(cls, L"FluidicWallHostWnd") == 0 ||
+           _wcsicmp(cls, L"FluidicWallDesktopHostWnd") == 0 ||
            _wcsicmp(cls, L"FluidicWallQuickWnd") == 0 ||
            _wcsicmp(cls, L"FluidicWallPreviewWnd") == 0 ||
            _wcsicmp(cls, L"Progman") == 0 ||

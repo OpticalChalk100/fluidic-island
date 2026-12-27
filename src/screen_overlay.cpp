@@ -564,7 +564,9 @@ bool ScreenOverlay::CaptureScreenForAssistant(HWND excludeIsland, ScreenContextS
         return _wcsicmp(cls, L"FluidicIslandStageWnd") == 0 ||
                _wcsicmp(cls, L"FluidicOverlayWnd") == 0 ||
                _wcsicmp(cls, L"FluidicWallDockWnd") == 0 ||
-               _wcsicmp(cls, L"FluidicWallHostWnd") == 0 ||
+               _wcsicmp(cls, L"FluidicWallDesktopHostWnd") == 0 ||
+               _wcsicmp(cls, L"FluidicWallQuickWnd") == 0 ||
+               _wcsicmp(cls, L"FluidicWallPreviewWnd") == 0 ||
                _wcsicmp(cls, L"Progman") == 0 ||
                _wcsicmp(cls, L"WorkerW") == 0 ||
                _wcsicmp(cls, L"Shell_TrayWnd") == 0;
@@ -580,7 +582,8 @@ bool ScreenOverlay::CaptureScreenForAssistant(HWND excludeIsland, ScreenContextS
             wchar_t cls[96]{};
             GetClassNameW(h, cls, 95);
             if (_wcsicmp(cls, L"FluidicIslandStageWnd") == 0 || _wcsicmp(cls, L"FluidicOverlayWnd") == 0 ||
-                _wcsicmp(cls, L"FluidicWallDockWnd") == 0 || _wcsicmp(cls, L"FluidicWallHostWnd") == 0 ||
+                _wcsicmp(cls, L"FluidicWallDockWnd") == 0 || _wcsicmp(cls, L"FluidicWallDesktopHostWnd") == 0 ||
+                _wcsicmp(cls, L"FluidicWallQuickWnd") == 0 || _wcsicmp(cls, L"FluidicWallPreviewWnd") == 0 ||
                 _wcsicmp(cls, L"Progman") == 0 || _wcsicmp(cls, L"WorkerW") == 0 || _wcsicmp(cls, L"Shell_TrayWnd") == 0)
                 return TRUE;
             RECT r{};

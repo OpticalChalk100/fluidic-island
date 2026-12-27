@@ -198,10 +198,6 @@ bool IsForegroundFullscreen(HWND ownHwnd) {
 
 std::vector<BluetoothDeviceBattery> ReadBluetoothBatteries() {
     std::vector<BluetoothDeviceBattery> out;
-    HDEVINFO hDev = SetupDiGetClassDevsW(nullptr, L"BTH", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
-    if (hDev == INVALID_HANDLE_VALUE) {
-        hDev = SetupDiGetClassDevsW(nullptr, L"BTHLE", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
-    }
     auto scanEnum = [&](const wchar_t* enumerator) {
         HDEVINFO set = SetupDiGetClassDevsW(nullptr, enumerator, nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
         if (set == INVALID_HANDLE_VALUE) return;
@@ -241,7 +237,6 @@ std::vector<BluetoothDeviceBattery> ReadBluetoothBatteries() {
         }
         SetupDiDestroyDeviceInfoList(set);
     };
-    if (hDev != INVALID_HANDLE_VALUE) SetupDiDestroyDeviceInfoList(hDev);
     scanEnum(L"BTHENUM");
     scanEnum(L"BTHLE");
     scanEnum(L"BTHLEDevice");
@@ -525,12 +520,12 @@ void SensorMonitor::WorkerLoop() {
         }
 
         // Refresh Bluetooth, Dev Ports, Ping & AI info periodically or when woken
-        if (forced || tickCount % 5 == 0) {
+        if (forced || tickCount % 40 == 0) {
             cachedBt = ReadBluetoothBatteries();
             cachedAi = ReadAiToolStatus();
             cachedPorts = ReadDevPorts();
         }
-        if (forced || tickCount % 10 == 0) {
+        if (forced || tickCount % 80 == 0) {
             cachedPing = MeasurePingMs();
         }
         tickCount++;

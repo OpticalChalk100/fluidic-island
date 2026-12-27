@@ -398,11 +398,11 @@ void WorkspaceStore::AddClipText(const std::wstring& inputText) {
 
 void WorkspaceStore::CopyTextToClipboard(HWND hwnd, const std::wstring& text) {
     if (text.empty()) return;
+    if (!OpenClipboard(hwnd)) return;
     {
         std::lock_guard<std::mutex> lk(mu_);
         suppressNextClipboard_ = true;
     }
-    if (!OpenClipboard(hwnd)) return;
     EmptyClipboard();
     size_t bytes = (text.size() + 1) * sizeof(wchar_t);
     HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, bytes);
