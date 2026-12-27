@@ -21,6 +21,7 @@ constexpr UINT WM_WALLPAPER_ACCENT = WM_APP + 2;
 constexpr UINT_PTR TIMER_ANIM = 1;
 constexpr UINT_PTR TIMER_IDLE = 2;
 constexpr UINT_PTR TIMER_FG = 3;
+constexpr UINT_PTR TIMER_AMBIENT = 4;
 constexpr int HOTKEY_TOGGLE = 1001;
 constexpr int HOTKEY_MIC_MUTE = 1002;
 constexpr int HOTKEY_DESKTOP_ICONS = 1004;
@@ -1505,14 +1506,20 @@ void FluidicIslandApp::Tick() {
                     cwMoving || chMoving || tabPillMoving || tabSlideMoving ||
                     pressMoving || volMoving || brMoving ||
                     expanded_ || (model.media.isPlaying && model.media.isMusic) || model.media.beatEnergy > 0.02f ||
-                    (hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_) ||
+                    (hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_ &&
+                     (liveThemePlaying_ || syncedAudioBlend_ > 0.02f || syncedBeat_ > 0.02f)) ||
                     timer_.running || volumeToast_ > 0.0f || brightnessToast_ > 0.0f ||
                     overlayMoving || scrollOverlayAlpha_ > 0.01f ||
                     micToast_ > 0.0f || btToast_ > 0.0f || statusToastAlpha_ > 0.0f ||
                     tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_ ||
                     overlay_.HasActiveVisuals() || morningBannerActive_ ||
                     model.aiState.phase != AssistantPhase::Idle);
+    bool wantAmbient = !needFast && !shouldHide && hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_;
     if (needFast && !fastTimerActive_) {
+        if (ambientTimerActive_) {
+            KillTimer(hwnd_, TIMER_AMBIENT);
+            ambientTimerActive_ = false;
+        }
         EnsureFastTimer();
     } else if (!needFast && fastTimerActive_) {
         KillTimer(hwnd_, TIMER_ANIM);
@@ -1521,6 +1528,18 @@ void FluidicIslandApp::Tick() {
             timeEndPeriod(1);
             timerPeriodActive_ = false;
         }
+    }
+    if (wantAmbient) {
+        SYSTEM_POWER_STATUS sps{};
+        bool onBat = (GetSystemPowerStatus(&sps) && sps.ACLineStatus == 0);
+        if (!ambientTimerActive_ || ambientTimerBat_ != onBat) {
+            SetTimer(hwnd_, TIMER_AMBIENT, onBat ? 145 : 95, nullptr);
+            ambientTimerActive_ = true;
+            ambientTimerBat_ = onBat;
+        }
+    } else if (ambientTimerActive_) {
+        KillTimer(hwnd_, TIMER_AMBIENT);
+        ambientTimerActive_ = false;
     }
 }
 
@@ -2343,7 +2362,7 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
-            if (wp == TIMER_ANIM || wp == TIMER_IDLE) Tick();
+            if (wp == TIMER_ANIM || wp == TIMER_IDLE || wp == TIMER_AMBIENT) Tick();
             return 0;
 
         case WM_APP + 220:

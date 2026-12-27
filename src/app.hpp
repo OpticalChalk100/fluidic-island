@@ -189,6 +189,8 @@ public:
     double animTimeSec_ = 0.0;
 
     bool fastTimerActive_ = false;
+    bool ambientTimerActive_ = false;
+    bool ambientTimerBat_ = false;
     UINT msgTaskbarCreated_ = 0;
     NOTIFYICONDATAW nid_{};
     HICON trayIcon_ = nullptr;
