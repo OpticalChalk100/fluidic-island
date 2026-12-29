@@ -58,6 +58,7 @@ public:
     KnowledgeVault vault_;
     ScreenOverlay overlay_;
     AssistantEngine assistant_;
+    ToastNotificationWatcher toastWatcher_;
     ShelfDropTarget* dropTarget_ = nullptr;
 
     Spring expandSpring_;
@@ -169,6 +170,22 @@ public:
     std::chrono::steady_clock::time_point lastPwCheck_{};
     void RefreshWallpaperAccentAsync();
     void RefreshFluidicWallTheme();
+    void ApplyStealthAndWindowFlags();
+    void RefreshUserThemeAndPlugins();
+
+    CapturedToastNotif activeNotif_{};
+    int notifUnreadCount_ = 0;
+    float notifBannerAlpha_ = 0.0f;
+    float notifBannerRemaining_ = 0.0f;
+
+    struct UserThemeCfg {
+        bool enabled = false;
+        bool hasAccent = false;
+        D2D1_COLOR_F accent{};
+        FILETIME themeMtime{};
+        std::chrono::steady_clock::time_point lastCheck{};
+    } userTheme_;
+    std::vector<RenderModel::IslandPluginEntry> userPlugins_;
 
     HitAction draggingAction_ = HitAction::None;
     D2D1_RECT_F draggingRect_{};

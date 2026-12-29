@@ -1,6 +1,7 @@
 #pragma once
 #include "common.hpp"
 #include "assistant_engine.hpp"
+#include <unordered_map>
 
 enum class HitAction {
     None = 0,
@@ -113,7 +114,24 @@ enum class HitAction {
     AiAskFirstAccept,
     AiAskFirstDecline,
     AiRemoveGuide,    // payload: idx
-    AiInstallWhisper
+    AiInstallWhisper,
+    AiCopilotToggle,
+    AiCopilotProfile,
+    AiCopilotMic,
+    AiCopilotAuto,
+    AiCopilotScreenAsk,
+    AiCopilotContext,
+    AiCopilotScroll,   // payload: +1 or -1
+    AiCopilotCopy,
+    AiOcrSnip,
+    ShelfOcr,          // payload: idx
+    NotifActivate,
+    NotifDismiss,
+    SettingStealth,
+    SettingClickThrough,
+    SettingStealthOpacity,
+    OpenUserTheme,
+    RunUserPlugin      // payload: idx
 };
 
 struct HitZone {
@@ -235,6 +253,18 @@ struct RenderModel {
     int monitorCount = 1;
     std::wstring statusToast;
     float statusToastAlpha = 0.0f;
+
+    // Live Windows Toast Notifications (UserNotificationListener)
+    CapturedToastNotif activeNotif;
+    int notifUnreadCount = 0;
+    float notifBannerAlpha = 0.0f;
+
+    // User Theme & Plugins (%LOCALAPPDATA%\FluidicIsland\theme.json + plugins\*.json)
+    bool userThemeEnabled = false;
+    D2D1_COLOR_F userAccentColor{};
+    bool hasUserAccent = false;
+    struct IslandPluginEntry { std::wstring id; std::wstring title; std::wstring cmd; std::wstring args; };
+    std::vector<IslandPluginEntry> userPlugins;
 
     // AI / Vault / Screen Brain state
     int aiSubTab = 0;
@@ -386,6 +416,9 @@ private:
     int mirrorBmpW_ = 0;
     int mirrorBmpH_ = 0;
     ComPtr<ID2D1Bitmap> mirrorBmp_;
+
+    std::unordered_map<std::wstring, ComPtr<ID2D1Bitmap>> shelfThumbs_;
+    ID2D1Bitmap* GetShelfThumbBitmap(const std::wstring& path);
 
     std::vector<HitZone> hits_;
     D2D1_RECT_F currentBounds_{};

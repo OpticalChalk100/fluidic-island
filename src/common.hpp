@@ -421,4 +421,10 @@ struct AppSettings {
 
     // Screenshot
     bool screenshotAddToShelf = true;
+
+    // Cheating-Daddy Stealth & Live Copilot
+    bool stealthMode = false;      // WDA_EXCLUDEFROMCAPTURE: invisible in Zoom/Meet/Teams/OBS screen share
+    bool clickThrough = false;     // WS_EX_TRANSPARENT: pass mouse clicks straight through overlay
+    float stealthOpacity = 0.94f;  // 0.30..1.00 layered window alpha
+    int copilotProfile = 0;        // 0=Interview, 1=Coding, 2=System Design, 3=Sales, 4=Meeting, 5=Custom
 };

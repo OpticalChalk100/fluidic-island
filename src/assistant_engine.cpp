@@ -206,6 +206,131 @@ bool HttpPostJson(const std::wstring& host, INTERNET_PORT port, bool useHttps,
     return ok;
 }
 
+bool HttpPostStreamLines(const std::wstring& host, INTERNET_PORT port, bool useHttps,
+                         const std::wstring& path, const std::wstring& extraHeaders,
+                         const std::string& body,
+                         const std::function<bool(const std::string& line)>& onLine,
+                         DWORD& outStatus) {
+    outStatus = 0;
+    HINTERNET hSess = WinHttpOpen(L"FluidicIsland/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
+    if (!hSess) return false;
+    WinHttpSetTimeouts(hSess, 5000, 8000, 15000, 35000);
+    HINTERNET hConn = WinHttpConnect(hSess, host.c_str(), port, 0);
+    if (!hConn) { WinHttpCloseHandle(hSess); return false; }
+
+    HINTERNET hReq = WinHttpOpenRequest(hConn, L"POST", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                        WINHTTP_DEFAULT_ACCEPT_TYPES, useHttps ? WINHTTP_FLAG_SECURE : 0);
+    bool ok = false;
+    if (hReq) {
+        std::wstring hdrs = L"Content-Type: application/json\r\nAccept: text/event-stream\r\n" + extraHeaders;
+        if (WinHttpSendRequest(hReq, hdrs.c_str(), static_cast<DWORD>(hdrs.size()),
+                               const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
+                               static_cast<DWORD>(body.size()), 0) &&
+            WinHttpReceiveResponse(hReq, nullptr)) {
+            DWORD sz = sizeof(outStatus);
+            WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &outStatus, &sz, nullptr);
+            ok = (outStatus >= 200 && outStatus < 300);
+            if (ok) {
+                std::string pending;
+                DWORD avail = 0;
+                while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                    std::string chunk(avail, '\0');
+                    DWORD rd = 0;
+                    if (!WinHttpReadData(hReq, chunk.data(), avail, &rd) || rd == 0) break;
+                    pending.append(chunk.data(), rd);
+                    size_t nl = 0;
+                    bool keepGoing = true;
+                    while ((nl = pending.find('\n')) != std::string::npos) {
+                        std::string line = pending.substr(0, nl);
+                        pending.erase(0, nl + 1);
+                        if (!line.empty() && line.back() == '\r') line.pop_back();
+                        if (!onLine(line)) { keepGoing = false; break; }
+                    }
+                    if (!keepGoing) break;
+                }
+                if (!pending.empty()) onLine(pending);
+            }
+        }
+        WinHttpCloseHandle(hReq);
+    }
+    WinHttpCloseHandle(hConn);
+    WinHttpCloseHandle(hSess);
+    return ok;
+}
+
+std::wstring OcrFromJpegBytes(const std::vector<uint8_t>& jpeg) {
+    if (jpeg.empty()) return {};
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ComPtr<IWICImagingFactory> wic;
+    std::wstring txt;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.Put()))) && wic) {
+        ComPtr<IWICStream> strm;
+        if (SUCCEEDED(wic->CreateStream(strm.Put())) &&
+            SUCCEEDED(strm->InitializeFromMemory(const_cast<BYTE*>(jpeg.data()), static_cast<DWORD>(jpeg.size())))) {
+            ComPtr<IWICBitmapDecoder> dec;
+            ComPtr<IWICBitmapFrameDecode> fr;
+            ComPtr<IWICFormatConverter> conv;
+            if (SUCCEEDED(wic->CreateDecoderFromStream(strm.Get(), nullptr, WICDecodeMetadataCacheOnDemand, dec.Put())) &&
+                SUCCEEDED(dec->GetFrame(0, fr.Put()))) {
+                UINT w = 0, h = 0;
+                fr->GetSize(&w, &h);
+                if (w > 0 && h > 0 && w <= 4096 && h <= 4096 &&
+                    SUCCEEDED(wic->CreateFormatConverter(conv.Put())) &&
+                    SUCCEEDED(conv->Initialize(fr.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                    std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
+                    if (SUCCEEDED(conv->CopyPixels(nullptr, w * 4, static_cast<UINT>(px.size()), px.data()))) {
+                        RunOfflineOcrOnBgra(px.data(), static_cast<int>(w), static_cast<int>(h), txt);
+                    }
+                }
+            }
+        }
+    }
+    if (SUCCEEDED(hr)) CoUninitialize();
+    return txt;
+}
+
+std::wstring BuildCopilotProfilePrompt(int profile, const std::wstring& userCtx) {
+    std::wstring base;
+    switch (profile) {
+    case 1: // Coding
+        base = L"You are an expert live coding interview copilot teleprompter.\n"
+               L"Format:\n- Approach: 1 short sentence\n- Complexity: Time O(...), Space O(...)\n"
+               L"- Clean code block in the language shown on screen\n- Key verbal edge cases (2 concise bullets).\n"
+               L"Be direct, zero fluff.";
+        break;
+    case 2: // System Design
+        base = L"You are a senior systems architect copilot teleprompter.\n"
+               L"Give 3-5 ultra-concise bullet talking points covering: core components, data flow, bottlenecks, caching/sharding trade-offs, and concrete numbers.";
+        break;
+    case 3: // Sales Call
+        base = L"You are a crisp B2B sales/negotiation copilot teleprompter.\n"
+               L"Provide 1-3 ready-to-speak sentences handling the objection/question directly, anchoring value, and ending with an engaging next-step question.";
+        break;
+    case 4: // Meeting
+        base = L"You are an executive meeting copilot teleprompter.\n"
+               L"Respond in 2-4 crisp bullet points: direct answer/clarification, risks/dependencies, and clear owner action.";
+        break;
+    case 5: // Custom
+        base = L"You are a discreet real-time on-screen teleprompter assistant. Respond cleanly in 1-3 short, actionable sentences using the user's context below.";
+        break;
+    default: // 0: Interview (Cheating Daddy default)
+        base = L"You are a discreet live interview teleprompter assistant. Give SHORT, CONCISE, ready-to-speak answers (1-3 sentences max or 3 tight bullets). Focus only on essential talking points tailored to the user context.";
+        break;
+    }
+    if (!userCtx.empty()) {
+        base += L"\n\nUser-provided context/resume:\n" + userCtx.substr(0, 2200);
+    }
+    return base;
+}
+
+std::wstring LoadCopilotContextText() {
+    std::wstring path = GetDataDir() + L"\\copilot_context.txt";
+    std::ifstream in(fs::path(path), std::ios::binary);
+    if (!in.is_open()) return {};
+    std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return TrimW(Utf8ToWide(raw));
+}
+
 bool HttpPostMultipartAudioCompat(const std::wstring& host, const std::wstring& path, const char* modelId,
                                   const std::wstring& apiKey, const std::vector<uint8_t>& wavBytes, std::string& outText) {
     outText.clear();
@@ -946,6 +1071,7 @@ void AssistantEngine::Init(HWND notifyHwnd, KnowledgeVault* vault, ScreenOverlay
 
 void AssistantEngine::Shutdown() {
     shuttingDown_ = true;
+    StopLiveCopilot();
     StopAudioCaptureAndRun(true);
     whisper_.Shutdown();
 }
@@ -958,7 +1084,7 @@ void AssistantEngine::InstallWhisperAsync() {
 }
 
 void AssistantEngine::NotifyChanged() {
-    if (notifyHwnd_ && !shuttingDown_) {
+    if (notifyHwnd_ && IsWindow(notifyHwnd_) && !shuttingDown_) {
         PostMessageW(notifyHwnd_, WM_APP + 220, 0, 0);
     }
 }
@@ -1122,6 +1248,7 @@ AssistantSnapshot AssistantEngine::GetSnapshot() const {
     s.lastAction = lastAction_;
     s.askFirst = askFirst_;
     s.coach = coach_;
+    s.copilot = copilot_;
     return s;
 }
 
@@ -2576,7 +2703,7 @@ void AssistantEngine::RunMorningRoutine() {
         lastAction_ = L"Morning Brief ready";
     }
     vault_->AppendDiary(L"Morning Routine", brief);
-    if (cb_.switchTab) cb_.switchTab(1); // Open AI tab
+    if (cb_.switchTab) cb_.switchTab(0); // Open AI Ask tab
     NotifyChanged();
 }
 
@@ -2831,6 +2958,7 @@ void AssistantEngine::ResolveAskFirst(bool approved) {
 }
 
 void AssistantEngine::StopAll() {
+    StopLiveCopilot();
     StopAudioCaptureAndRun(true);
     if (overlay_) overlay_->ClearAll();
     {
@@ -2841,6 +2969,496 @@ void AssistantEngine::StopAll() {
         coach_.active = false;
         lastAction_ = L"Stopped";
     }
+    NotifyChanged();
+}
+
+// --- Cheating-Daddy Live Copilot (Loopback + Optional Mic + Rolling Transcript + SSE Streaming) ---
+void AssistantEngine::ToggleLiveCopilot() {
+    bool active = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        active = copilot_.active;
+    }
+    if (active) StopLiveCopilot();
+    else StartLiveCopilot();
+}
+
+void AssistantEngine::SetCopilotProfile(int profile) {
+    std::lock_guard<std::mutex> lk(mu_);
+    copilot_.profile = std::clamp(profile, 0, 5);
+    NotifyChanged();
+}
+
+void AssistantEngine::CycleCopilotProfile() {
+    std::lock_guard<std::mutex> lk(mu_);
+    copilot_.profile = (copilot_.profile + 1) % 6;
+    NotifyChanged();
+}
+
+void AssistantEngine::ToggleCopilotIncludeMic() {
+    std::lock_guard<std::mutex> lk(mu_);
+    copilot_.includeMic = !copilot_.includeMic;
+    NotifyChanged();
+}
+
+void AssistantEngine::ToggleCopilotAutoAnswer() {
+    std::lock_guard<std::mutex> lk(mu_);
+    copilot_.autoAnswer = !copilot_.autoAnswer;
+    NotifyChanged();
+}
+
+void AssistantEngine::ScrollCopilotAnswer(float deltaDip) {
+    std::lock_guard<std::mutex> lk(mu_);
+    copilot_.answerScroll = std::max(0.0f, copilot_.answerScroll + deltaDip);
+    NotifyChanged();
+}
+
+void AssistantEngine::OpenCopilotContextFile() {
+    std::wstring path = GetDataDir() + L"\\copilot_context.txt";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::ofstream out(fs::path(path), std::ios::binary | std::ios::trunc);
+        if (out.is_open()) {
+            out << "# Paste your resume summary, role description, product notes, or custom instructions here.\n"
+                   "# FluidicIsland Live Copilot automatically uses this context in Interview, Coding, Sales, and Custom modes.\n";
+        }
+    }
+    AllowSetForegroundWindow(ASFW_ANY);
+    ShellExecuteW(nullptr, L"open", L"notepad.exe", path.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+void AssistantEngine::StartLiveCopilot() {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (copilot_.active) return;
+        copilot_.active = true;
+        copilot_.streaming = false;
+        copilot_.answerScroll = 0.0f;
+        copilot_.statusText = L"Listening (System Audio)...";
+        if (copilot_.liveAnswer.empty()) {
+            copilot_.liveAnswer = L"Listening to Zoom/Meet/Teams/System audio... Questions auto-stream answers here, or press Analyze Screen.";
+        }
+    }
+    copilotStopEv_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    copilotThread_ = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+        static_cast<AssistantEngine*>(p)->CopilotLoopbackThread();
+        return 0;
+    }, this, 0, nullptr);
+    NotifyChanged();
+}
+
+void AssistantEngine::StopLiveCopilot() {
+    copilotStreamGen_.fetch_add(1);
+    HANDLE stopEv = copilotStopEv_;
+    HANDLE th = copilotThread_;
+    copilotStopEv_ = nullptr;
+    copilotThread_ = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        copilot_.active = false;
+        copilot_.streaming = false;
+        copilot_.statusText = L"Idle · Loopback Ready";
+    }
+    if (stopEv) SetEvent(stopEv);
+    if (th) {
+        WaitForSingleObject(th, 1500);
+        CloseHandle(th);
+    }
+    if (stopEv) CloseHandle(stopEv);
+    NotifyChanged();
+}
+
+bool AssistantEngine::StreamAiChat(const std::wstring& systemPrompt, const std::wstring& userPrompt,
+                                   const std::vector<uint8_t>* imgJpeg, uint64_t genId,
+                                   const std::function<void(const std::wstring&)>& onAccumulated) {
+    AiProvider prv;
+    std::wstring model, key;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        prv = provider_;
+        model = modelName_;
+        key = apiKey_;
+    }
+    if (prv != AiProvider::OllamaLocal && key.empty()) return false;
+
+    std::string accUtf8;
+    bool gotToken = false;
+    DWORD status = 0;
+    bool ok = false;
+    auto pushTok = [&](const std::string& delta) -> bool {
+        if (shuttingDown_ || genId != copilotStreamGen_.load()) return false;
+        if (!delta.empty()) {
+            gotToken = true;
+            accUtf8 += delta;
+            onAccumulated(Utf8ToWide(accUtf8));
+        }
+        return true;
+    };
+
+    if (prv == AiProvider::OpenAI || prv == AiProvider::Groq) {
+        bool hasImg = (imgJpeg && !imgJpeg->empty());
+        std::wstring useModel = (prv == AiProvider::Groq && model == L"llama-3.1-8b-instant")
+                              ? L"qwen/qwen3.8-27b" : model;
+        std::string c = "[{\"type\":\"text\",\"text\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}";
+        if (hasImg && prv == AiProvider::OpenAI) {
+            c += ",{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/jpeg;base64," + Base64Encode(imgJpeg->data(), imgJpeg->size()) + "\"}}";
+        }
+        c += "]";
+        std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(useModel)) +
+                              "\",\"stream\":true,\"temperature\":0.25,\"max_tokens\":460"
+                              ",\"messages\":[{\"role\":\"system\",\"content\":\"" +
+                              JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\"},{\"role\":\"user\",\"content\":" + c + "}]}";
+        const wchar_t* host = (prv == AiProvider::Groq) ? L"api.groq.com" : L"api.openai.com";
+        const wchar_t* ep = (prv == AiProvider::Groq) ? L"/openai/v1/chat/completions" : L"/v1/chat/completions";
+        ok = HttpPostStreamLines(host, INTERNET_DEFAULT_HTTPS_PORT, true, ep,
+            L"Authorization: Bearer " + key + L"\r\n", payload,
+            [&](const std::string& line) -> bool {
+                if (line.rfind("data:", 0) != 0) return true;
+                std::string d = line.substr(5);
+                if (d.find("[DONE]") != std::string::npos) return false;
+                size_t dpos = d.find("\"delta\"");
+                if (dpos == std::string::npos) dpos = 0;
+                std::string tok;
+                if (ExtractJsonStringField(d, "content", tok, dpos)) return pushTok(tok);
+                return true;
+            }, status);
+    } else if (prv == AiProvider::Gemini) {
+        std::wstring path = L"/v1beta/models/" + model + L":streamGenerateContent?alt=sse&key=" + key;
+        std::string parts = "{\"text\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}";
+        if (imgJpeg && !imgJpeg->empty()) {
+            parts += ",{\"inlineData\":{\"mimeType\":\"image/jpeg\",\"data\":\"" + Base64Encode(imgJpeg->data(), imgJpeg->size()) + "\"}}";
+        }
+        std::string payload = "{\"systemInstruction\":{\"parts\":[{\"text\":\"" + JsonEscapeUtf8(WideToUtf8(systemPrompt)) +
+                              "\"}]},\"contents\":[{\"parts\":[" + parts + "]}],\"generationConfig\":{\"temperature\":0.25}}";
+        ok = HttpPostStreamLines(L"generativelanguage.googleapis.com", INTERNET_DEFAULT_HTTPS_PORT, true, path, L"", payload,
+            [&](const std::string& line) -> bool {
+                if (line.rfind("data:", 0) != 0) return true;
+                std::string d = line.substr(5);
+                std::string tok;
+                if (ExtractJsonStringField(d, "text", tok)) return pushTok(tok);
+                return true;
+            }, status);
+    } else if (prv == AiProvider::Anthropic) {
+        std::string content = "[{\"type\":\"text\",\"text\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}";
+        if (imgJpeg && !imgJpeg->empty()) {
+            content += ",{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/jpeg\",\"data\":\"" + Base64Encode(imgJpeg->data(), imgJpeg->size()) + "\"}}";
+        }
+        content += "]";
+        std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(model)) + "\",\"stream\":true,\"max_tokens\":520,\"system\":\"" +
+                              JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\",\"messages\":[{\"role\":\"user\",\"content\":" + content + "}]}";
+        ok = HttpPostStreamLines(L"api.anthropic.com", INTERNET_DEFAULT_HTTPS_PORT, true, L"/v1/messages",
+            L"x-api-key: " + key + L"\r\nanthropic-version: 2023-06-01\r\n", payload,
+            [&](const std::string& line) -> bool {
+                if (line.rfind("data:", 0) != 0) return true;
+                std::string d = line.substr(5);
+                size_t dpos = d.find("\"delta\"");
+                if (dpos == std::string::npos) return true;
+                std::string tok;
+                if (ExtractJsonStringField(d, "text", tok, dpos)) return pushTok(tok);
+                return true;
+            }, status);
+    } else {
+        std::string payload = "{\"model\":\"" + JsonEscapeUtf8(WideToUtf8(model)) + "\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"" +
+                              JsonEscapeUtf8(WideToUtf8(systemPrompt)) + "\"},{\"role\":\"user\",\"content\":\"" + JsonEscapeUtf8(WideToUtf8(userPrompt)) + "\"}]}";
+        ok = HttpPostStreamLines(L"127.0.0.1", 11434, false, L"/api/chat", L"", payload,
+            [&](const std::string& line) -> bool {
+                size_t mpos = line.find("\"message\"");
+                std::string tok;
+                if (mpos != std::string::npos && ExtractJsonStringField(line, "content", tok, mpos)) return pushTok(tok);
+                return true;
+            }, status);
+    }
+
+    if (!gotToken) {
+        std::wstring fallback;
+        if (CallAiTextOrVision(systemPrompt, userPrompt, imgJpeg, imgJpeg ? "image/jpeg" : nullptr, nullptr, nullptr, fallback)) {
+            onAccumulated(fallback);
+            return true;
+        }
+        return false;
+    }
+    return ok && gotToken;
+}
+
+void AssistantEngine::StreamCopilotAnswer(const std::wstring& promptText, bool attachScreen) {
+    uint64_t genId = copilotStreamGen_.fetch_add(1) + 1;
+    std::thread([this, promptText, attachScreen, genId]() {
+        int profile = 0;
+        std::wstring transcriptBlock;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            profile = copilot_.profile;
+            copilot_.streaming = true;
+            copilot_.answerScroll = 0.0f;
+            copilot_.statusText = L"Streaming answer...";
+            copilot_.liveAnswer.clear();
+            for (const auto& h : copilotHistory_) {
+                transcriptBlock += h + L"\n";
+            }
+        }
+        NotifyChanged();
+
+        ScreenContextSnapshot scr;
+        std::wstring ocrTxt;
+        if (attachScreen && overlay_) {
+            overlay_->CaptureScreenForAssistant(notifyHwnd_, scr);
+            if (!scr.jpegBytes.empty()) {
+                ocrTxt = TrimW(OcrFromJpegBytes(scr.jpegBytes));
+            }
+        }
+
+        std::wstring sys = BuildCopilotProfilePrompt(profile, LoadCopilotContextText());
+        std::wstring userMsg;
+        if (!transcriptBlock.empty()) userMsg += L"Recent live conversation:\n" + transcriptBlock + L"\n";
+        if (!scr.windowTitle.empty()) userMsg += L"Active window: " + scr.windowTitle + L"\n";
+        if (!ocrTxt.empty()) userMsg += L"Visible screen text (OCR):\n" + ocrTxt.substr(0, 2600) + L"\n\n";
+        if (!promptText.empty()) userMsg += L"Respond to: " + promptText;
+        else userMsg += L"Analyze the screen & recent question and give the best concise answer.";
+
+        auto lastPush = std::chrono::steady_clock::now();
+        bool ok = StreamAiChat(sys, userMsg, (scr.jpegBytes.empty() ? nullptr : &scr.jpegBytes), genId,
+            [&](const std::wstring& full) {
+                if (genId != copilotStreamGen_.load()) return;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    copilot_.liveAnswer = full;
+                }
+                auto now = std::chrono::steady_clock::now();
+                if (now - lastPush >= std::chrono::milliseconds(45)) {
+                    lastPush = now;
+                    NotifyChanged();
+                }
+            });
+
+        if (genId == copilotStreamGen_.load()) {
+            std::lock_guard<std::mutex> lk(mu_);
+            copilot_.streaming = false;
+            copilot_.statusText = copilot_.active ? L"Listening (System Audio)..." : L"Idle · Loopback Ready";
+            if (!ok && copilot_.liveAnswer.empty()) {
+                copilot_.liveAnswer = L"Configure Groq / Gemini / OpenAI / Claude / Ollama in AI -> Setup to stream live answers.";
+            }
+        }
+        NotifyChanged();
+    }).detach();
+}
+
+void AssistantEngine::TranscribeAndHandleUtterance(std::vector<int16_t> samples, const std::wstring& speakerLabel) {
+    if (samples.size() < 3200 || shuttingDown_) return;
+    int16_t peak = 0;
+    for (int16_t v : samples) {
+        int16_t av = (v < 0) ? (v == -32768 ? 32767 : -v) : v;
+        if (av > peak) peak = av;
+    }
+    if (peak < 180) return;
+    if (peak < 12000) {
+        float gain = std::min(12.0f, 16000.0f / static_cast<float>(peak));
+        for (auto& v : samples) {
+            v = static_cast<int16_t>(std::clamp(static_cast<int32_t>(std::lround(v * gain)), -32767, 32767));
+        }
+    }
+
+    std::wstring txt, wErr;
+    if (whisper_.IsAvailable()) whisper_.TranscribePcm16(samples, false, txt, wErr);
+    if (txt.empty()) {
+        AiProvider prv; std::wstring key;
+        { std::lock_guard<std::mutex> lk(mu_); prv = provider_; key = apiKey_; }
+        if (!key.empty() && prv != AiProvider::OllamaLocal) {
+            auto wav = BuildWavFromPcm16(samples, 16000);
+            std::string t8;
+            if (prv == AiProvider::Groq) HttpPostMultipartAudioCompat(L"api.groq.com", L"/openai/v1/audio/transcriptions", "whisper-large-v3-turbo", key, wav, t8);
+            else if (prv == AiProvider::OpenAI) HttpPostMultipartAudioCompat(L"api.openai.com", L"/v1/audio/transcriptions", "whisper-1", key, wav, t8);
+            else if (prv == AiProvider::Gemini) {
+                std::wstring gTxt;
+                CallAiTextOrVision(L"Transcribe exact spoken words only.", L"Transcribe.", nullptr, nullptr, &wav, "audio/wav", gTxt);
+                t8 = WideToUtf8(gTxt);
+            }
+            txt = TrimW(Utf8ToWide(t8));
+        }
+    }
+    txt = TrimW(txt);
+    if (txt.size() < 4 || shuttingDown_) return;
+
+    bool triggerAuto = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!copilot_.active) return;
+        copilotHistory_.push_back(L"[" + speakerLabel + L"]: " + txt);
+        while (copilotHistory_.size() > 10) copilotHistory_.erase(copilotHistory_.begin());
+        copilot_.liveTranscript.clear();
+        for (size_t i = (copilotHistory_.size() > 3 ? copilotHistory_.size() - 3 : 0); i < copilotHistory_.size(); i++) {
+            if (!copilot_.liveTranscript.empty()) copilot_.liveTranscript += L"\n";
+            copilot_.liveTranscript += copilotHistory_[i];
+        }
+        int words = 1;
+        for (wchar_t ch : txt) if (ch == L' ') words++;
+        triggerAuto = copilot_.autoAnswer && (speakerLabel != L"You") && (words >= 4) && !copilot_.streaming;
+    }
+    NotifyChanged();
+    if (triggerAuto) {
+        StreamCopilotAnswer(txt, false);
+    }
+}
+
+void AssistantEngine::CopilotLoopbackThread() {
+    HRESULT hrCo = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ComPtr<IMMDeviceEnumerator> en;
+    if (FAILED(CoCreateInstance(__uuidof(IMMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(en.Put()))) || !en) {
+        if (SUCCEEDED(hrCo)) CoUninitialize();
+        return;
+    }
+
+    auto openLoopback = [&](ComPtr<IAudioClient>& outAc, ComPtr<IAudioCaptureClient>& outCap) -> bool {
+        ComPtr<IMMDevice> dev;
+        if (FAILED(en->GetDefaultAudioEndpoint(eRender, eConsole, dev.Put())) || !dev) return false;
+        if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(outAc.Put()))) || !outAc) return false;
+        WAVEFORMATEX wfx{WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
+        if (FAILED(outAc->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                     AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                     10000000, 0, &wfx, nullptr))) return false;
+        if (FAILED(outAc->GetService(IID_PPV_ARGS(outCap.Put()))) || !outCap) return false;
+        return SUCCEEDED(outAc->Start());
+    };
+
+    ComPtr<IAudioClient> acLoop;
+    ComPtr<IAudioCaptureClient> capLoop;
+    if (!openLoopback(acLoop, capLoop)) {
+        std::lock_guard<std::mutex> lk(mu_);
+        copilot_.statusText = L"Loopback unavailable (no render device)";
+        copilot_.active = false;
+        NotifyChanged();
+        if (SUCCEEDED(hrCo)) CoUninitialize();
+        return;
+    }
+
+    ComPtr<IAudioClient> acMic;
+    ComPtr<IAudioCaptureClient> capMic;
+    auto ensureMic = [&]() {
+        bool wantMic = false;
+        { std::lock_guard<std::mutex> lk(mu_); wantMic = copilot_.includeMic; }
+        if (!wantMic) {
+            if (acMic) { acMic->Stop(); capMic.Reset(); acMic.Reset(); }
+            return;
+        }
+        if (capMic) return;
+        ComPtr<IMMDevice> mdev;
+        if (SUCCEEDED(en->GetDefaultAudioEndpoint(eCapture, eConsole, mdev.Put())) && mdev) {
+            if (SUCCEEDED(mdev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(acMic.Put()))) && acMic) {
+                WAVEFORMATEX wfx{WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0};
+                if (SUCCEEDED(acMic->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                              AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                              10000000, 0, &wfx, nullptr)) &&
+                    SUCCEEDED(acMic->GetService(IID_PPV_ARGS(capMic.Put()))) && capMic) {
+                    acMic->Start();
+                } else {
+                    capMic.Reset(); acMic.Reset();
+                }
+            }
+        }
+    };
+
+    struct VadStream {
+        std::vector<int16_t> buf;
+        bool inSpeech = false;
+        DWORD lastVoiceTick = 0;
+        DWORD speechStartTick = 0;
+    } loopVad, micVad;
+
+    auto feedVad = [&](VadStream& vad, const int16_t* data, UINT32 n, const std::wstring& spk) {
+        if (!data || n == 0) return;
+        double sum = 0.0;
+        for (UINT32 i = 0; i < n; i++) sum += std::abs(static_cast<int32_t>(data[i]));
+        double avg = sum / static_cast<double>(n);
+        DWORD now = GetTickCount();
+        bool voiced = (avg > 210.0);
+        if (voiced) {
+            if (!vad.inSpeech) { vad.inSpeech = true; vad.speechStartTick = now; }
+            vad.lastVoiceTick = now;
+        }
+        if (vad.inSpeech) {
+            vad.buf.insert(vad.buf.end(), data, data + n);
+            bool silenceDone = !voiced && (now - vad.lastVoiceTick >= 850);
+            bool maxChunk = (now - vad.speechStartTick >= 6800);
+            if (silenceDone || maxChunk) {
+                bool enough = (vad.buf.size() >= 10400); // >= 0.65s
+                auto utt = std::move(vad.buf);
+                vad.buf.clear();
+                vad.inSpeech = false;
+                if (enough) {
+                    std::thread([this, u = std::move(utt), spk]() mutable {
+                        TranscribeAndHandleUtterance(std::move(u), spk);
+                    }).detach();
+                }
+            }
+        }
+    };
+
+    while (!shuttingDown_ && WaitForSingleObject(copilotStopEv_, 18) == WAIT_TIMEOUT) {
+        ensureMic();
+        UINT32 pkt = 0;
+        while (capLoop && SUCCEEDED(capLoop->GetNextPacketSize(&pkt)) && pkt > 0) {
+            BYTE* pData = nullptr; UINT32 nf = 0; DWORD flags = 0;
+            if (SUCCEEDED(capLoop->GetBuffer(&pData, &nf, &flags, nullptr, nullptr))) {
+                if (nf > 0 && !(flags & AUDCLNT_BUFFERFLAGS_SILENT) && pData) {
+                    feedVad(loopVad, reinterpret_cast<const int16_t*>(pData), nf, L"Speaker");
+                } else if (nf > 0 && loopVad.inSpeech) {
+                    std::vector<int16_t> zeros(nf, 0);
+                    feedVad(loopVad, zeros.data(), nf, L"Speaker");
+                }
+                capLoop->ReleaseBuffer(nf);
+            }
+        }
+        while (capMic && SUCCEEDED(capMic->GetNextPacketSize(&pkt)) && pkt > 0) {
+            BYTE* pData = nullptr; UINT32 nf = 0; DWORD flags = 0;
+            if (SUCCEEDED(capMic->GetBuffer(&pData, &nf, &flags, nullptr, nullptr))) {
+                if (nf > 0 && !(flags & AUDCLNT_BUFFERFLAGS_SILENT) && pData) {
+                    feedVad(micVad, reinterpret_cast<const int16_t*>(pData), nf, L"You");
+                }
+                capMic->ReleaseBuffer(nf);
+            }
+        }
+    }
+
+    if (acLoop) acLoop->Stop();
+    if (acMic) acMic->Stop();
+    if (SUCCEEDED(hrCo)) CoUninitialize();
+}
+
+void AssistantEngine::TriggerCopilotScreenAsk() {
+    StreamCopilotAnswer(L"", true);
+}
+
+void AssistantEngine::RunOcrSnipAndCopy() {
+    if (!overlay_) return;
+    auto scr = std::make_shared<ScreenContextSnapshot>();
+    if (!overlay_->CaptureScreenForAssistant(notifyHwnd_, *scr) || scr->jpegBytes.empty()) {
+        if (cb_.showToast) cb_.showToast(scr->blockedPassword ? L"Blocked: password field" : L"Nothing captured");
+        return;
+    }
+    std::wstring ocrTxt = TrimW(OcrFromJpegBytes(scr->jpegBytes));
+    if (ocrTxt.empty()) {
+        if (cb_.showToast) cb_.showToast(L"OCR found no readable text");
+        return;
+    }
+    if (OpenClipboard(notifyHwnd_)) {
+        EmptyClipboard();
+        size_t bytes = (ocrTxt.size() + 1) * sizeof(wchar_t);
+        HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if (g) {
+            if (void* dst = GlobalLock(g)) {
+                std::memcpy(dst, ocrTxt.data(), bytes);
+                GlobalUnlock(g);
+                SetClipboardData(CF_UNICODETEXT, g);
+            } else GlobalFree(g);
+        }
+        CloseClipboard();
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        lastPrompt_ = L"Offline OCR (" + scr->windowTitle + L")";
+        lastReply_ = L"Copied OCR text:\n" + ocrTxt;
+        copilot_.liveAnswer = L"[OCR Copied to Clipboard]\n" + ocrTxt;
+    }
+    PlayOutcomeChimeAsync(false);
+    if (cb_.showToast) cb_.showToast(L"Copied " + std::to_wstring(ocrTxt.size()) + L" OCR chars");
     NotifyChanged();
 }
 

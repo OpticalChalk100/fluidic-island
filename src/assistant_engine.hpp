@@ -3,7 +3,9 @@
 #include <mmsystem.h>
 #include "knowledge_vault.hpp"
 #include "screen_overlay.hpp"
+#include "winrt_extras.hpp"
 #include "nus_whisper.hpp"
+#include <atomic>
 #include <functional>
 
 enum class AiProvider : int {
@@ -47,6 +49,18 @@ struct CoachState {
     std::wstring lastTip;
 };
 
+struct CopilotState {
+    bool active = false;
+    bool streaming = false;
+    bool includeMic = false;
+    bool autoAnswer = true;
+    int profile = 0; // 0=Interview, 1=Coding, 2=System Design, 3=Sales, 4=Meeting, 5=Custom
+    float answerScroll = 0.0f;
+    std::wstring statusText = L"Idle · Loopback Ready";
+    std::wstring liveTranscript;
+    std::wstring liveAnswer;
+};
+
 struct AssistantSnapshot {
     AssistantPhase phase = AssistantPhase::Idle;
     AiProvider provider = AiProvider::Gemini;
@@ -60,6 +74,7 @@ struct AssistantSnapshot {
     std::wstring lastAction;
     AskFirstPrompt askFirst;
     CoachState coach;
+    CopilotState copilot;
 };
 
 struct AssistantCallbacks {
@@ -123,6 +138,19 @@ public:
     void StopCoach();
     void Tick(float dtSec);
 
+    // Cheating-Daddy Live Audio & Screen Copilot + Offline Windows OCR
+    void ToggleLiveCopilot();
+    void StartLiveCopilot();
+    void StopLiveCopilot();
+    void SetCopilotProfile(int profile);
+    void CycleCopilotProfile();
+    void ToggleCopilotIncludeMic();
+    void ToggleCopilotAutoAnswer();
+    void TriggerCopilotScreenAsk();
+    void RunOcrSnipAndCopy();
+    void ScrollCopilotAnswer(float deltaDip);
+    void OpenCopilotContextFile();
+
     AssistantSnapshot GetSnapshot() const;
 
     // Expose local reflex for instant tests
@@ -140,6 +168,13 @@ private:
                             const std::vector<uint8_t>* imageBytes, const char* imageMime,
                             const std::vector<uint8_t>* audioBytes, const char* audioMime,
                             std::wstring& outResponse);
+
+    bool StreamAiChat(const std::wstring& systemPrompt, const std::wstring& userPrompt,
+                      const std::vector<uint8_t>* imgJpeg, uint64_t genId,
+                      const std::function<void(const std::wstring&)>& onAccumulated);
+    void CopilotLoopbackThread();
+    void TranscribeAndHandleUtterance(std::vector<int16_t> samples, const std::wstring& speakerLabel);
+    void StreamCopilotAnswer(const std::wstring& promptText, bool attachScreen);
 
     void RunHandsPlanLocked(std::vector<HandsStep> steps, size_t startIdx);
     static bool IsDangerousHandsStep(const HandsStep& st, std::wstring& outReason);
@@ -180,6 +215,13 @@ private:
 
     // Speaking coach
     CoachState coach_;
+
+    // Live Copilot (Loopback + Mic + Rolling Transcript + Streaming Answer)
+    CopilotState copilot_;
+    std::vector<std::wstring> copilotHistory_;
+    std::atomic<uint64_t> copilotStreamGen_{0};
+    HANDLE copilotStopEv_ = nullptr;
+    HANDLE copilotThread_ = nullptr;
 
     // Audio capture state (WASAPI Shared Mode 16kHz Mono + waveIn fallback)
     HANDLE waveStopEv_ = nullptr;

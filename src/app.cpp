@@ -18,6 +18,7 @@ namespace {
 
 constexpr UINT WM_TRAYICON = WM_APP + 1;
 constexpr UINT WM_WALLPAPER_ACCENT = WM_APP + 2;
+constexpr UINT WM_TOAST_WATCH = WM_APP + 230;
 constexpr UINT_PTR TIMER_ANIM = 1;
 constexpr UINT_PTR TIMER_IDLE = 2;
 constexpr UINT_PTR TIMER_FG = 3;
@@ -34,6 +35,10 @@ constexpr int HOTKEY_TOGGLE_SHORT = 1010;
 constexpr int HOTKEY_DICTATE_SHORT = 1011;
 constexpr int HOTKEY_POINT_SHORT = 1012;
 constexpr int HOTKEY_RESET_POS = 1013;
+constexpr int HOTKEY_STEALTH = 1014;
+constexpr int HOTKEY_CLICKTHRU = 1015;
+constexpr int HOTKEY_COPILOT_ASK = 1016;
+constexpr int HOTKEY_OCR_SNIP = 1017;
 
 constexpr UINT CMD_TRAY_OPEN = 2001;
 constexpr UINT CMD_TRAY_THEME = 2002;
@@ -43,6 +48,43 @@ constexpr UINT CMD_TRAY_MIC = 2005;
 constexpr UINT CMD_TRAY_AUTOSTART = 2006;
 constexpr UINT CMD_TRAY_QUIT = 2007;
 constexpr UINT CMD_TRAY_RESET_POS = 2008;
+constexpr UINT CMD_TRAY_STEALTH = 2009;
+constexpr UINT CMD_TRAY_CLICKTHRU = 2010;
+constexpr UINT CMD_TRAY_COPILOT = 2011;
+
+bool ExtractJsonStrSimple(const std::string& json, const char* key, std::string& out) {
+    std::string pat = std::string("\"") + key + "\"";
+    size_t p = json.find(pat);
+    if (p == std::string::npos) return false;
+    p = json.find(':', p + pat.size());
+    if (p == std::string::npos) return false;
+    p = json.find('"', p + 1);
+    if (p == std::string::npos) return false;
+    size_t e = json.find('"', p + 1);
+    if (e == std::string::npos) return false;
+    out = json.substr(p + 1, e - (p + 1));
+    return true;
+}
+
+bool ExtractJsonBoolSimple(const std::string& json, const char* key, bool def) {
+    std::string pat = std::string("\"") + key + "\"";
+    size_t p = json.find(pat);
+    if (p == std::string::npos) return def;
+    p = json.find(':', p + pat.size());
+    if (p == std::string::npos) return def;
+    while (p + 1 < json.size() && (json[p + 1] == ' ' || json[p + 1] == '\t')) p++;
+    if (json.compare(p + 1, 4, "true") == 0) return true;
+    if (json.compare(p + 1, 5, "false") == 0) return false;
+    return def;
+}
+
+bool ParseHexColIsland(const std::string& hex, D2D1_COLOR_F& out) {
+    std::string s = (!hex.empty() && hex[0] == '#') ? hex.substr(1) : hex;
+    if (s.size() != 6) return false;
+    unsigned v = static_cast<unsigned>(strtoul(s.c_str(), nullptr, 16));
+    out = D2D1::ColorF(((v >> 16) & 0xFF) / 255.0f, ((v >> 8) & 0xFF) / 255.0f, (v & 0xFF) / 255.0f, 1.0f);
+    return true;
+}
 
 std::wstring UrlEncode(const std::wstring& w) {
     std::string u = WideToUtf8(w);
@@ -148,8 +190,13 @@ FluidicIslandApp::~FluidicIslandApp() {
         UnregisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT);
         UnregisterHotKey(hwnd_, HOTKEY_POINT_SHORT);
         UnregisterHotKey(hwnd_, HOTKEY_RESET_POS);
+        UnregisterHotKey(hwnd_, HOTKEY_STEALTH);
+        UnregisterHotKey(hwnd_, HOTKEY_CLICKTHRU);
+        UnregisterHotKey(hwnd_, HOTKEY_COPILOT_ASK);
+        UnregisterHotKey(hwnd_, HOTKEY_OCR_SNIP);
         RemoveTrayIcon();
     }
+    toastWatcher_.Stop();
     if (trayIcon_) {
         DestroyIcon(trayIcon_);
         trayIcon_ = nullptr;
@@ -205,11 +252,19 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     RegisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT, MOD_ALT, 'X');     // Alt+X dictate
     RegisterHotKey(hwnd_, HOTKEY_POINT_SHORT, MOD_ALT, 'Q');       // Alt+Q point & lasso
     RegisterHotKey(hwnd_, HOTKEY_RESET_POS, MOD_CONTROL | MOD_ALT, 'R'); // Ctrl+Alt+R reset island position
+    RegisterHotKey(hwnd_, HOTKEY_STEALTH, MOD_ALT | MOD_SHIFT, 'S');     // Alt+Shift+S toggle Stealth screen-share hide
+    RegisterHotKey(hwnd_, HOTKEY_CLICKTHRU, MOD_ALT | MOD_SHIFT, 'C');   // Alt+Shift+C toggle Click-Through
+    RegisterHotKey(hwnd_, HOTKEY_COPILOT_ASK, MOD_ALT | MOD_SHIFT, 'A'); // Alt+Shift+A analyze screen + live transcript
+    RegisterHotKey(hwnd_, HOTKEY_OCR_SNIP, MOD_ALT | MOD_SHIFT, 'O');    // Alt+Shift+O offline Windows OCR snip to clipboard
 
     overlay_.Init(hInst_);
     AssistantCallbacks acb;
     acb.showToast = [this](const std::wstring& msg) { ShowToast(msg); };
-    acb.switchTab = [this](int) { SwitchTab(IslandTab::AI); SetExpanded(true); };
+    acb.switchTab = [this](int subTab) {
+        SwitchTab(IslandTab::AI);
+        if (subTab >= 0 && subTab <= 4) aiSubTab_ = subTab;
+        SetExpanded(true);
+    };
     acb.startTimer = [this](double mins) {
         timer_.running = true;
         timer_.finished = false;
@@ -281,6 +336,11 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     InitTrayIcon();
     media_.Start();
     sensors_.Start(hwnd_);
+    toastWatcher_.SetEnabled(store_.GetSettings().enableNotifications);
+    toastWatcher_.Start(hwnd_, WM_TOAST_WATCH);
+    assistant_.SetCopilotProfile(store_.GetSettings().copilotProfile);
+    ApplyStealthAndWindowFlags();
+    RefreshUserThemeAndPlugins();
     // Defer the first weather refresh to the idle timer so network lookups
     // (geolocation + forecast) don't block startup right after boot.
     RefreshWallpaperAccentAsync();
@@ -311,6 +371,88 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
 void FluidicIslandApp::EnsureFastTimer() {
     if (!hwnd_) return;
     fastTimerActive_ = true;
+}
+
+void FluidicIslandApp::ApplyStealthAndWindowFlags() {
+    auto s = store_.GetSettings();
+    if (hwnd_ && IsWindow(hwnd_)) {
+        SetWindowDisplayAffinity(hwnd_, s.stealthMode ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+        LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        if (s.clickThrough) ex |= WS_EX_TRANSPARENT;
+        else ex &= ~WS_EX_TRANSPARENT;
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex);
+    }
+    if (overlay_.GetHwnd() && IsWindow(overlay_.GetHwnd())) {
+        SetWindowDisplayAffinity(overlay_.GetHwnd(), s.stealthMode ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+    }
+}
+
+void FluidicIslandApp::RefreshUserThemeAndPlugins() {
+    auto now = std::chrono::steady_clock::now();
+    if (userTheme_.lastCheck.time_since_epoch().count() != 0 &&
+        now - userTheme_.lastCheck < std::chrono::milliseconds(2000)) {
+        return;
+    }
+    userTheme_.lastCheck = now;
+    std::wstring dataDir = GetDataDir();
+    std::wstring themePath = dataDir + L"\\theme.json";
+    if (GetFileAttributesW(themePath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::ofstream out(WideToUtf8(themePath), std::ios::binary | std::ios::trunc);
+        if (out.is_open()) {
+            out << "{\n  \"enabled\": false,\n  \"accent\": \"#24CCFA\"\n}\n";
+        }
+    }
+    std::wstring plugDir = dataDir + L"\\plugins";
+    CreateDirectoryW(plugDir.c_str(), nullptr);
+    std::wstring samplePlug = plugDir + L"\\sample_action.json";
+    if (GetFileAttributesW(samplePlug.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::ofstream out(WideToUtf8(samplePlug), std::ios::binary | std::ios::trunc);
+        if (out.is_open()) {
+            out << "{\n  \"enabled\": false,\n  \"id\": \"open_github\",\n  \"title\": \"GitHub\",\n  \"command\": \"https://github.com\",\n  \"args\": \"\"\n}\n";
+        }
+    }
+
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (GetFileAttributesExW(themePath.c_str(), GetFileExInfoStandard, &fad)) {
+        if (fad.ftLastWriteTime.dwLowDateTime != userTheme_.themeMtime.dwLowDateTime ||
+            fad.ftLastWriteTime.dwHighDateTime != userTheme_.themeMtime.dwHighDateTime) {
+            userTheme_.themeMtime = fad.ftLastWriteTime;
+            std::ifstream in(WideToUtf8(themePath), std::ios::binary);
+            if (in.is_open()) {
+                std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                userTheme_.enabled = ExtractJsonBoolSimple(raw, "enabled", false);
+                std::string acc;
+                userTheme_.hasAccent = ExtractJsonStrSimple(raw, "accent", acc) && ParseHexColIsland(acc, userTheme_.accent);
+            }
+        }
+    }
+
+    userPlugins_.clear();
+    WIN32_FIND_DATAW pfd{};
+    HANDLE ph = FindFirstFileW((plugDir + L"\\*.json").c_str(), &pfd);
+    if (ph != INVALID_HANDLE_VALUE) {
+        do {
+            if (pfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::ifstream pin(WideToUtf8(plugDir + L"\\" + pfd.cFileName), std::ios::binary);
+            if (!pin.is_open()) continue;
+            std::string raw((std::istreambuf_iterator<char>(pin)), std::istreambuf_iterator<char>());
+            if (!ExtractJsonBoolSimple(raw, "enabled", false)) continue;
+            RenderModel::IslandPluginEntry e;
+            std::string id, title, cmd, args;
+            ExtractJsonStrSimple(raw, "id", id);
+            ExtractJsonStrSimple(raw, "title", title);
+            ExtractJsonStrSimple(raw, "command", cmd);
+            ExtractJsonStrSimple(raw, "args", args);
+            if (title.empty() || cmd.empty()) continue;
+            e.id = Utf8ToWide(id.empty() ? title : id);
+            e.title = Utf8ToWide(title);
+            e.cmd = Utf8ToWide(cmd);
+            e.args = Utf8ToWide(args);
+            userPlugins_.push_back(std::move(e));
+            if (userPlugins_.size() >= 6) break;
+        } while (FindNextFileW(ph, &pfd));
+        FindClose(ph);
+    }
 }
 
 void FluidicIslandApp::RefreshWallpaperAccentAsync() {
@@ -768,6 +910,9 @@ void FluidicIslandApp::ShowTrayMenu() {
     if (std::fabs(browserOffsetDip_) > 1.0f) {
         AppendMenuW(menu, MF_STRING, CMD_TRAY_RESET_POS, L"Reset Island Position (Ctrl+Alt+R)");
     }
+    AppendMenuW(menu, MF_STRING | (s.stealthMode ? MF_CHECKED : 0), CMD_TRAY_STEALTH, L"Stealth Overlay (Hidden in Share) [Alt+Shift+S]");
+    AppendMenuW(menu, MF_STRING | (s.clickThrough ? MF_CHECKED : 0), CMD_TRAY_CLICKTHRU, L"Click-Through Mode [Alt+Shift+C]");
+    AppendMenuW(menu, MF_STRING, CMD_TRAY_COPILOT, L"Live Meeting Copilot [Alt+Shift+A]");
     AppendMenuW(menu, MF_STRING, CMD_TRAY_MIC, L"Toggle Mic Mute (Ctrl+Alt+M)");
     AppendMenuW(menu, MF_STRING | (s.launchAtLogin ? MF_CHECKED : 0), CMD_TRAY_AUTOSTART, L"Launch at Windows Sign-in");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1023,6 +1168,23 @@ static void DescribeHitZone(const HitZone& hz, bool expanded, std::wstring& outN
         case HitAction::AiStartEdit: outName = L"Ask Input"; outAutoId = L"AiStartEdit"; return;
         case HitAction::AiAskFirstAccept: outName = L"Ask First Yes"; outAutoId = L"AiAskFirstAccept"; return;
         case HitAction::AiAskFirstDecline: outName = L"Ask First No"; outAutoId = L"AiAskFirstDecline"; return;
+        case HitAction::AiCopilotToggle: outName = L"Toggle Live Meeting Copilot"; outAutoId = L"AiCopilotToggle"; return;
+        case HitAction::AiCopilotProfile: outName = L"Cycle Copilot Profile"; outAutoId = L"AiCopilotProfile"; return;
+        case HitAction::AiCopilotMic: outName = L"Toggle Copilot Mic Capture"; outAutoId = L"AiCopilotMic"; return;
+        case HitAction::AiCopilotAuto: outName = L"Toggle Copilot Auto Answer"; outAutoId = L"AiCopilotAuto"; return;
+        case HitAction::AiCopilotScreenAsk: outName = L"Analyze Screen With Copilot"; outAutoId = L"AiCopilotScreenAsk"; return;
+        case HitAction::AiCopilotContext: outName = L"Edit Copilot Context"; outAutoId = L"AiCopilotContext"; return;
+        case HitAction::AiCopilotScroll: outName = (hz.payload < 0) ? L"Scroll Copilot Up" : L"Scroll Copilot Down"; outAutoId = L"AiCopilotScroll"; return;
+        case HitAction::AiCopilotCopy: outName = L"Copy Copilot Answer"; outAutoId = L"AiCopilotCopy"; return;
+        case HitAction::AiOcrSnip: outName = L"Offline OCR Screen Snip"; outAutoId = L"AiOcrSnip"; return;
+        case HitAction::ShelfOcr: outName = L"Extract Text via Offline OCR"; outAutoId = L"ShelfOcr_" + std::to_wstring(hz.payload); return;
+        case HitAction::NotifActivate: outName = L"Copy Windows Notification"; outAutoId = L"NotifActivate"; return;
+        case HitAction::NotifDismiss: outName = L"Dismiss Notification"; outAutoId = L"NotifDismiss"; return;
+        case HitAction::SettingStealth: outName = L"Toggle Stealth Overlay"; outAutoId = L"SettingStealth"; return;
+        case HitAction::SettingClickThrough: outName = L"Toggle Click-Through"; outAutoId = L"SettingClickThrough"; return;
+        case HitAction::SettingStealthOpacity: outName = L"Cycle Stealth Opacity"; outAutoId = L"SettingStealthOpacity"; return;
+        case HitAction::OpenUserTheme: outName = L"Open User theme.json"; outAutoId = L"OpenUserTheme"; return;
+        case HitAction::RunUserPlugin: outName = L"Run Plugin " + std::to_wstring(hz.payload); outAutoId = L"RunUserPlugin_" + std::to_wstring(hz.payload); return;
         default: outName = L"Island Control"; outAutoId = L"Control_" + std::to_wstring(static_cast<int>(hz.action)); return;
     }
 }
@@ -1202,6 +1364,7 @@ void FluidicIslandApp::Tick() {
         }
         if (micToast_ > 0.01f) targetW = std::max(targetW, 246.0f);
         if (btToast_ > 0.01f) targetW = std::max(targetW, 294.0f);
+        if (notifBannerRemaining_ > 0.02f) targetW = std::max(targetW, 342.0f);
         if (dragHover_ > 0.01f) targetW = 298.0f;
         auto aiSnapTmp = assistant_.GetSnapshot();
         if (aiSnapTmp.askFirst.active || morningBannerActive_ ||
@@ -1237,7 +1400,14 @@ void FluidicIslandApp::Tick() {
     if (micToast_ > 0.0f) micToast_ = std::max(0.0f, micToast_ - dt * 0.75f);
     if (btToast_ > 0.0f) btToast_ = std::max(0.0f, btToast_ - dt * 0.65f);
     if (statusToastAlpha_ > 0.0f) statusToastAlpha_ = std::max(0.0f, statusToastAlpha_ - dt * 0.65f);
+    if (notifBannerRemaining_ > 0.0f) {
+        notifBannerRemaining_ = std::max(0.0f, notifBannerRemaining_ - dt);
+        notifBannerAlpha_ = std::clamp(notifBannerRemaining_ * 2.5f, 0.0f, 1.0f);
+    } else {
+        notifBannerAlpha_ = 0.0f;
+    }
     if (tabFadeAlpha_ < 1.0f) tabFadeAlpha_ = std::min(1.0f, tabFadeAlpha_ + dt * 7.5f);
+    RefreshUserThemeAndPlugins();
 
     if (over && !shouldHide) {
         if (!insideBounds_) {
@@ -1355,6 +1525,13 @@ void FluidicIslandApp::Tick() {
     model.monitorCount = monitorCount_;
     model.statusToast = statusToast_;
     model.statusToastAlpha = statusToastAlpha_;
+    model.activeNotif = activeNotif_;
+    model.notifUnreadCount = notifUnreadCount_;
+    model.notifBannerAlpha = notifBannerAlpha_;
+    model.userThemeEnabled = userTheme_.enabled;
+    model.userAccentColor = userTheme_.accent;
+    model.hasUserAccent = userTheme_.hasAccent;
+    model.userPlugins = userPlugins_;
 
     assistant_.Tick(dt);
     model.aiSubTab = aiSubTab_;
@@ -1512,8 +1689,9 @@ void FluidicIslandApp::Tick() {
                     overlayMoving || scrollOverlayAlpha_ > 0.01f ||
                     micToast_ > 0.0f || btToast_ > 0.0f || statusToastAlpha_ > 0.0f ||
                     tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_ ||
-                    overlay_.HasActiveVisuals() || morningBannerActive_ ||
-                    model.aiState.phase != AssistantPhase::Idle);
+                    overlay_.HasActiveVisuals() || morningBannerActive_ || notifBannerAlpha_ > 0.01f ||
+                    model.aiState.phase != AssistantPhase::Idle ||
+                    model.aiState.copilot.active || model.aiState.copilot.streaming);
     bool wantAmbient = !needFast && !shouldHide && hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_;
     if (needFast && !fastTimerActive_) {
         if (ambientTimerActive_) {
@@ -1957,7 +2135,12 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
             auto s = store_.GetSettings();
             s.enableNotifications = !s.enableNotifications;
             store_.UpdateSettings(s);
-            if (!s.enableNotifications) btToast_ = 0.0f;
+            toastWatcher_.SetEnabled(s.enableNotifications);
+            if (!s.enableNotifications) {
+                btToast_ = 0.0f;
+                notifBannerRemaining_ = 0.0f;
+                notifBannerAlpha_ = 0.0f;
+            }
             ShowToast(s.enableNotifications ? L"Notifications: ON" : L"Notifications: OFF");
             break;
         }
@@ -2054,13 +2237,13 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
                 } else {
                     ShowToast(L"Indexed into Vault");
                 }
-                aiSubTab_ = 1;
+                aiSubTab_ = 2;
                 SwitchTab(IslandTab::AI);
             }
             break;
         }
         case HitAction::AiSubTab:
-            aiSubTab_ = std::clamp(hz.payload, 0, 3);
+            aiSubTab_ = std::clamp(hz.payload, 0, 4);
             if (editMode_ != 0 && aiSubTab_ != 0) ExitEditMode(false);
             break;
         case HitAction::AiStartEdit:
@@ -2229,6 +2412,128 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
             assistant_.InstallWhisperAsync();
             ShowToast(L"Setting up Whisper...");
             break;
+        case HitAction::AiCopilotToggle:
+            assistant_.ToggleLiveCopilot();
+            EnsureFastTimer();
+            break;
+        case HitAction::AiCopilotProfile: {
+            assistant_.CycleCopilotProfile();
+            auto s = store_.GetSettings();
+            s.copilotProfile = assistant_.GetSnapshot().copilot.profile;
+            store_.UpdateSettings(s);
+            break;
+        }
+        case HitAction::AiCopilotMic:
+            assistant_.ToggleCopilotIncludeMic();
+            break;
+        case HitAction::AiCopilotAuto:
+            assistant_.ToggleCopilotAutoAnswer();
+            break;
+        case HitAction::AiCopilotScreenAsk:
+            assistant_.TriggerCopilotScreenAsk();
+            EnsureFastTimer();
+            break;
+        case HitAction::AiCopilotContext:
+            assistant_.OpenCopilotContextFile();
+            break;
+        case HitAction::AiCopilotScroll:
+            assistant_.ScrollCopilotAnswer(hz.payload < 0 ? -42.0f : 42.0f);
+            break;
+        case HitAction::AiCopilotCopy: {
+            auto ans = assistant_.GetSnapshot().copilot.liveAnswer;
+            if (!ans.empty()) {
+                store_.CopyTextToClipboard(hwnd_, ans);
+                ShowToast(L"Copilot answer copied");
+            } else {
+                ShowToast(L"No Copilot answer yet");
+            }
+            break;
+        }
+        case HitAction::AiOcrSnip:
+            SetExpanded(false);
+            assistant_.RunOcrSnipAndCopy();
+            EnsureFastTimer();
+            break;
+        case HitAction::ShelfOcr: {
+            auto sh = store_.GetShelf();
+            if (static_cast<size_t>(hz.payload) < sh.size()) {
+                std::wstring path = sh[hz.payload].path;
+                ShowToast(L"Running offline OCR...");
+                std::thread([this, path]() {
+                    auto* res = new std::wstring();
+                    RunOfflineOcrOnFile(path, *res);
+                    if (hwnd_ && IsWindow(hwnd_)) {
+                        PostMessageW(hwnd_, WM_APP + 221, 0, reinterpret_cast<LPARAM>(res));
+                    } else {
+                        delete res;
+                    }
+                }).detach();
+            }
+            break;
+        }
+        case HitAction::NotifActivate: {
+            std::wstring combined = activeNotif_.title;
+            if (!activeNotif_.body.empty()) {
+                if (!combined.empty()) combined += L"\n";
+                combined += activeNotif_.body;
+            }
+            if (!combined.empty()) store_.CopyTextToClipboard(hwnd_, combined);
+            toastWatcher_.DismissNotification(activeNotif_.id);
+            toastWatcher_.ClearUnread();
+            notifBannerRemaining_ = 0.0f;
+            notifBannerAlpha_ = 0.0f;
+            notifUnreadCount_ = 0;
+            activeNotif_ = {};
+            ShowToast(L"Copied notification text");
+            break;
+        }
+        case HitAction::NotifDismiss:
+            toastWatcher_.DismissNotification(activeNotif_.id);
+            toastWatcher_.ClearUnread();
+            notifBannerRemaining_ = 0.0f;
+            notifBannerAlpha_ = 0.0f;
+            notifUnreadCount_ = 0;
+            activeNotif_ = {};
+            break;
+        case HitAction::SettingStealth: {
+            auto s = store_.GetSettings();
+            s.stealthMode = !s.stealthMode;
+            store_.UpdateSettings(s);
+            ApplyStealthAndWindowFlags();
+            ShowToast(s.stealthMode ? L"Stealth Capture Hide: ON" : L"Stealth Capture Hide: OFF");
+            break;
+        }
+        case HitAction::SettingClickThrough: {
+            auto s = store_.GetSettings();
+            s.clickThrough = !s.clickThrough;
+            store_.UpdateSettings(s);
+            ApplyStealthAndWindowFlags();
+            ShowToast(s.clickThrough ? L"Click-Through: ON (Alt+Shift+C to exit)" : L"Click-Through: OFF");
+            break;
+        }
+        case HitAction::SettingStealthOpacity: {
+            auto s = store_.GetSettings();
+            if (s.stealthOpacity > 0.94f) s.stealthOpacity = 0.88f;
+            else if (s.stealthOpacity > 0.82f) s.stealthOpacity = 0.74f;
+            else if (s.stealthOpacity > 0.66f) s.stealthOpacity = 0.58f;
+            else s.stealthOpacity = 1.0f;
+            store_.UpdateSettings(s);
+            ShowToast(L"Opacity: " + std::to_wstring(static_cast<int>(std::lround(s.stealthOpacity * 100.0f))) + L"%");
+            break;
+        }
+        case HitAction::OpenUserTheme: {
+            RefreshUserThemeAndPlugins();
+            ShellExecuteW(nullptr, L"open", (GetDataDir() + L"\\theme.json").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            ShowToast(L"Opened theme.json");
+            break;
+        }
+        case HitAction::RunUserPlugin:
+            if (hz.payload >= 0 && static_cast<size_t>(hz.payload) < userPlugins_.size()) {
+                const auto& p = userPlugins_[static_cast<size_t>(hz.payload)];
+                ShellExecuteW(nullptr, L"open", p.cmd.c_str(), p.args.empty() ? nullptr : p.args.c_str(), nullptr, SW_SHOWNORMAL);
+                ShowToast(L"Plugin: " + p.title);
+            }
+            break;
         default: break;
     }
 }
@@ -2370,6 +2675,33 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             Tick();
             return 0;
 
+        case WM_APP + 221: {
+            std::unique_ptr<std::wstring> txt(reinterpret_cast<std::wstring*>(lp));
+            if (txt && !txt->empty()) {
+                store_.CopyTextToClipboard(hwnd_, *txt);
+                store_.AddClipText(*txt);
+                ShowToast(L"OCR copied (" + std::to_wstring(txt->size()) + L" chars)");
+            } else {
+                ShowToast(L"No text found in image");
+            }
+            Tick();
+            return 0;
+        }
+
+        case WM_TOAST_WATCH: {
+            CapturedToastNotif latest{};
+            int unread = 0;
+            if (toastWatcher_.PopLatest(latest, unread) && store_.GetSettings().enableNotifications) {
+                activeNotif_ = std::move(latest);
+                notifUnreadCount_ = unread;
+                notifBannerRemaining_ = 5.5f;
+                notifBannerAlpha_ = 1.0f;
+                EnsureFastTimer();
+                Tick();
+            }
+            return 0;
+        }
+
         case WM_HOTKEY: {
             if (wp == HOTKEY_TOGGLE || wp == HOTKEY_TOGGLE_SHORT) {
                 SetExpanded(!expanded_);
@@ -2411,6 +2743,32 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 Tick();
             } else if (wp == HOTKEY_RESET_POS) {
                 ResetIslandPosition();
+            } else if (wp == HOTKEY_STEALTH) {
+                auto s = store_.GetSettings();
+                s.stealthMode = !s.stealthMode;
+                store_.UpdateSettings(s);
+                ApplyStealthAndWindowFlags();
+                ShowToast(s.stealthMode ? L"Stealth Capture Hide: ON" : L"Stealth Capture Hide: OFF");
+                Tick();
+            } else if (wp == HOTKEY_CLICKTHRU) {
+                auto s = store_.GetSettings();
+                s.clickThrough = !s.clickThrough;
+                store_.UpdateSettings(s);
+                ApplyStealthAndWindowFlags();
+                ShowToast(s.clickThrough ? L"Click-Through: ON (Alt+Shift+C to exit)" : L"Click-Through: OFF");
+                Tick();
+            } else if (wp == HOTKEY_COPILOT_ASK) {
+                SwitchTab(IslandTab::AI);
+                aiSubTab_ = 1;
+                SetExpanded(true);
+                assistant_.TriggerCopilotScreenAsk();
+                EnsureFastTimer();
+                Tick();
+            } else if (wp == HOTKEY_OCR_SNIP) {
+                if (expanded_) SetExpanded(false);
+                assistant_.RunOcrSnipAndCopy();
+                EnsureFastTimer();
+                Tick();
             }
             return 0;
         }
@@ -2708,6 +3066,32 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 case CMD_TRAY_RESET_POS:
                     ResetIslandPosition();
+                    break;
+                case CMD_TRAY_STEALTH: {
+                    auto s = store_.GetSettings();
+                    s.stealthMode = !s.stealthMode;
+                    store_.UpdateSettings(s);
+                    ApplyStealthAndWindowFlags();
+                    ShowToast(s.stealthMode ? L"Stealth Capture Hide: ON" : L"Stealth Capture Hide: OFF");
+                    Tick();
+                    break;
+                }
+                case CMD_TRAY_CLICKTHRU: {
+                    auto s = store_.GetSettings();
+                    s.clickThrough = !s.clickThrough;
+                    store_.UpdateSettings(s);
+                    ApplyStealthAndWindowFlags();
+                    ShowToast(s.clickThrough ? L"Click-Through: ON" : L"Click-Through: OFF");
+                    Tick();
+                    break;
+                }
+                case CMD_TRAY_COPILOT:
+                    SwitchTab(IslandTab::AI);
+                    aiSubTab_ = 1;
+                    SetExpanded(true);
+                    if (!assistant_.GetSnapshot().copilot.active) assistant_.ToggleLiveCopilot();
+                    EnsureFastTimer();
+                    Tick();
                     break;
                 case CMD_TRAY_MIC: {
                     bool muted = media_.ToggleMicMute();
