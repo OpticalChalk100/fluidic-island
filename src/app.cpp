@@ -1468,37 +1468,50 @@ void FluidicIslandApp::Tick() {
     renderer_.Render(model);
 
     {
-        POINT org{0, 0};
-        ClientToScreen(hwnd_, &org);
-        D2D1_RECT_F b = renderer_.GetCurrentBounds();
-        UiaRect uiaRoot{
-            static_cast<double>(org.x) + static_cast<double>(b.left * dpiScale_),
-            static_cast<double>(org.y) + static_cast<double>(b.top * dpiScale_),
-            static_cast<double>((b.right - b.left) * dpiScale_),
-            static_cast<double>((b.bottom - b.top) * dpiScale_)
-        };
+        static std::chrono::steady_clock::time_point sLastUiaSync{};
+        static bool sLastExp = false;
+        static IslandTab sLastTab = IslandTab::Now;
+        static size_t sLastHitCount = 0;
         const auto& hits = renderer_.GetHits();
-        std::vector<fluidic_uia::ElementDesc> uiaItems;
-        uiaItems.reserve(hits.size());
-        int nextId = 1;
-        for (const auto& hz : hits) {
-            if (hz.action == HitAction::None || hz.rect.right <= hz.rect.left || hz.rect.bottom <= hz.rect.top) continue;
-            fluidic_uia::ElementDesc d;
-            d.runtimeId = nextId++;
-            DescribeHitZone(hz, expanded_, d.name, d.automationId);
-            d.controlType = UIA_ButtonControlTypeId;
-            d.rect.left = static_cast<double>(org.x) + static_cast<double>(hz.rect.left * dpiScale_);
-            d.rect.top = static_cast<double>(org.y) + static_cast<double>(hz.rect.top * dpiScale_);
-            d.rect.width = static_cast<double>((hz.rect.right - hz.rect.left) * dpiScale_);
-            d.rect.height = static_cast<double>((hz.rect.bottom - hz.rect.top) * dpiScale_);
-            d.invocable = true;
-            d.tagA = static_cast<int>(hz.action);
-            d.tagB = hz.payload;
-            d.centerDipX = (hz.rect.left + hz.rect.right) * 0.5f;
-            d.centerDipY = (hz.rect.top + hz.rect.bottom) * 0.5f;
-            uiaItems.push_back(std::move(d));
+        bool uiaChanged = (expanded_ != sLastExp) || (activeTab_ != sLastTab) || (hits.size() != sLastHitCount);
+        if (uiaChanged || sLastUiaSync.time_since_epoch().count() == 0 ||
+            now - sLastUiaSync >= std::chrono::milliseconds(220)) {
+            sLastUiaSync = now;
+            sLastExp = expanded_;
+            sLastTab = activeTab_;
+            sLastHitCount = hits.size();
+
+            POINT org{0, 0};
+            ClientToScreen(hwnd_, &org);
+            D2D1_RECT_F uiaBounds = renderer_.GetCurrentBounds();
+            UiaRect uiaRoot{
+                static_cast<double>(org.x) + static_cast<double>(uiaBounds.left * dpiScale_),
+                static_cast<double>(org.y) + static_cast<double>(uiaBounds.top * dpiScale_),
+                static_cast<double>((uiaBounds.right - uiaBounds.left) * dpiScale_),
+                static_cast<double>((uiaBounds.bottom - uiaBounds.top) * dpiScale_)
+            };
+            std::vector<fluidic_uia::ElementDesc> uiaItems;
+            uiaItems.reserve(hits.size());
+            int nextId = 1;
+            for (const auto& hz : hits) {
+                if (hz.action == HitAction::None || hz.rect.right <= hz.rect.left || hz.rect.bottom <= hz.rect.top) continue;
+                fluidic_uia::ElementDesc d;
+                d.runtimeId = nextId++;
+                DescribeHitZone(hz, expanded_, d.name, d.automationId);
+                d.controlType = UIA_ButtonControlTypeId;
+                d.rect.left = static_cast<double>(org.x) + static_cast<double>(hz.rect.left * dpiScale_);
+                d.rect.top = static_cast<double>(org.y) + static_cast<double>(hz.rect.top * dpiScale_);
+                d.rect.width = static_cast<double>((hz.rect.right - hz.rect.left) * dpiScale_);
+                d.rect.height = static_cast<double>((hz.rect.bottom - hz.rect.top) * dpiScale_);
+                d.invocable = true;
+                d.tagA = static_cast<int>(hz.action);
+                d.tagB = hz.payload;
+                d.centerDipX = (hz.rect.left + hz.rect.right) * 0.5f;
+                d.centerDipY = (hz.rect.top + hz.rect.bottom) * 0.5f;
+                uiaItems.push_back(std::move(d));
+            }
+            uia_.UpdateSnapshot(uiaRoot, std::move(uiaItems));
         }
-        uia_.UpdateSnapshot(uiaRoot, std::move(uiaItems));
     }
 
     bool needFast = !shouldHide && (expMoving || hideMoving || tuckMoving || hovMoving || dodgeMoving ||

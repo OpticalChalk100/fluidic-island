@@ -288,7 +288,7 @@ ID2D1Bitmap* IslandRenderer::GetShelfThumbBitmap(const std::wstring& path) {
         if (SUCCEEDED(item->QueryInterface(IID_PPV_ARGS(factory.Put())))) {
             HBITMAP hbmp = nullptr;
             SIZE sz{48, 48};
-            if (FAILED(factory->GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY, &hbmp))) {
+            if (FAILED(factory->GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY, &hbmp))) {
                 factory->GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_ICONONLY, &hbmp);
             }
             if (hbmp) {
@@ -1590,9 +1590,9 @@ void IslandRenderer::Render(const RenderModel& m) {
         float scale = 1.0f + pressFeedback_.progress * 0.08f;
         float cx = (pressFeedback_.rect.left + pressFeedback_.rect.right) * 0.5f;
         float cy = (pressFeedback_.rect.top + pressFeedback_.rect.bottom) * 0.5f;
-        float w = (pressFeedback_.rect.right - pressFeedback_.rect.left) * scale;
-        float h = (pressFeedback_.rect.bottom - pressFeedback_.rect.top) * scale;
-        D2D1_RECT_F pressRect{cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f};
+        float pfW = (pressFeedback_.rect.right - pressFeedback_.rect.left) * scale;
+        float pfH = (pressFeedback_.rect.bottom - pressFeedback_.rect.top) * scale;
+        D2D1_RECT_F pressRect{cx - pfW * 0.5f, cy - pfH * 0.5f, cx + pfW * 0.5f, cy + pfH * 0.5f};
         D2D1_COLOR_F pressColor = LerpCol(accent, D2D1::ColorF(1, 1, 1, 1), 0.6f);
         FillRoundRect(pressRect, 8.0f, WithAlpha(pressColor, pressFeedback_.progress * 0.25f));
         StrokeRoundRect(pressRect, 8.0f, WithAlpha(pressColor, pressFeedback_.progress * 0.6f), 1.5f);
@@ -1979,26 +1979,6 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
             dc_->PushLayer(D2D1::LayerParameters(pill, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                                  D2D1::IdentityMatrix(), baseContentAlpha), contentLayer_.Get());
             pushedBase = true;
-        }
-
-        // Cover art thumbnail on collapsed pill
-        float artSide = m.settings.compactPill ? 17.0f : 20.0f;
-        D2D1_RECT_F artR{pill.left + 13, cy - artSide * 0.5f, pill.left + 13 + artSide, cy + artSide * 0.5f};
-        if (musicPlaying) {
-            if (albumArt_) {
-                DrawRoundedBitmap(albumArt_.Get(), artR, 5.0f);
-                StrokeRoundRect(artR, 5.0f, WithAlpha(pal.textPrimary, 0.25f), 0.8f);
-            } else {
-                FillRoundRect(artR, 5.0f, WithAlpha(accent, 0.24f));
-                DrawIconPlay(artR, accent);
-            }
-            if (ov < 0.25f) {
-                if (IsHovered(artR, m.mousePos)) {
-                    FillRoundRect(artR, 5.0f, D2D1::ColorF(0, 0, 0, 0.52f));
-                    DrawIconPause({artR.left + 3, artR.top + 3, artR.right - 3, artR.bottom - 3}, D2D1::ColorF(1, 1, 1, 0.95f));
-                }
-                AddHit(artR, HitAction::MediaPlayPause, 0);
-            }
         }
 
         // Left: Mic live/mute indicator + Clock + Song name when music plays
