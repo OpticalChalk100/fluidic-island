@@ -26,19 +26,8 @@ constexpr UINT_PTR TIMER_AMBIENT = 4;
 constexpr int HOTKEY_TOGGLE = 1001;
 constexpr int HOTKEY_MIC_MUTE = 1002;
 constexpr int HOTKEY_DESKTOP_ICONS = 1004;
-constexpr int HOTKEY_VOICE_ASK = 1005;
-constexpr int HOTKEY_DICTATE = 1006;
-constexpr int HOTKEY_POINT_ASK = 1007;
-constexpr int HOTKEY_RED_PEN = 1008;
-constexpr int HOTKEY_PANIC_STOP = 1009;
 constexpr int HOTKEY_TOGGLE_SHORT = 1010;
-constexpr int HOTKEY_DICTATE_SHORT = 1011;
-constexpr int HOTKEY_POINT_SHORT = 1012;
 constexpr int HOTKEY_RESET_POS = 1013;
-constexpr int HOTKEY_STEALTH = 1014;
-constexpr int HOTKEY_CLICKTHRU = 1015;
-constexpr int HOTKEY_COPILOT_ASK = 1016;
-constexpr int HOTKEY_OCR_SNIP = 1017;
 
 constexpr UINT CMD_TRAY_OPEN = 2001;
 constexpr UINT CMD_TRAY_THEME = 2002;
@@ -48,9 +37,6 @@ constexpr UINT CMD_TRAY_MIC = 2005;
 constexpr UINT CMD_TRAY_AUTOSTART = 2006;
 constexpr UINT CMD_TRAY_QUIT = 2007;
 constexpr UINT CMD_TRAY_RESET_POS = 2008;
-constexpr UINT CMD_TRAY_STEALTH = 2009;
-constexpr UINT CMD_TRAY_CLICKTHRU = 2010;
-constexpr UINT CMD_TRAY_COPILOT = 2011;
 
 bool ExtractJsonStrSimple(const std::string& json, const char* key, std::string& out) {
     std::string pat = std::string("\"") + key + "\"";
@@ -174,26 +160,13 @@ FluidicIslandApp::~FluidicIslandApp() {
     mirror_.Stop();
     phoneShare_.Stop();
     if (hwnd_) {
-        assistant_.Shutdown();
-        overlay_.Shutdown();
         RevokeDragDrop(hwnd_);
         RemoveClipboardFormatListener(hwnd_);
         UnregisterHotKey(hwnd_, HOTKEY_TOGGLE);
         UnregisterHotKey(hwnd_, HOTKEY_MIC_MUTE);
         UnregisterHotKey(hwnd_, HOTKEY_DESKTOP_ICONS);
-        UnregisterHotKey(hwnd_, HOTKEY_VOICE_ASK);
-        UnregisterHotKey(hwnd_, HOTKEY_DICTATE);
-        UnregisterHotKey(hwnd_, HOTKEY_POINT_ASK);
-        UnregisterHotKey(hwnd_, HOTKEY_RED_PEN);
-        UnregisterHotKey(hwnd_, HOTKEY_PANIC_STOP);
         UnregisterHotKey(hwnd_, HOTKEY_TOGGLE_SHORT);
-        UnregisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT);
-        UnregisterHotKey(hwnd_, HOTKEY_POINT_SHORT);
         UnregisterHotKey(hwnd_, HOTKEY_RESET_POS);
-        UnregisterHotKey(hwnd_, HOTKEY_STEALTH);
-        UnregisterHotKey(hwnd_, HOTKEY_CLICKTHRU);
-        UnregisterHotKey(hwnd_, HOTKEY_COPILOT_ASK);
-        UnregisterHotKey(hwnd_, HOTKEY_OCR_SNIP);
         RemoveTrayIcon();
     }
     toastWatcher_.Stop();
@@ -243,72 +216,8 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     RegisterHotKey(hwnd_, HOTKEY_TOGGLE, MOD_CONTROL | MOD_ALT, VK_SPACE);
     RegisterHotKey(hwnd_, HOTKEY_MIC_MUTE, MOD_CONTROL | MOD_ALT, 'M');
     RegisterHotKey(hwnd_, HOTKEY_DESKTOP_ICONS, MOD_CONTROL | MOD_ALT, 'I'); // Ctrl+Alt+I to toggle desktop icons
-    RegisterHotKey(hwnd_, HOTKEY_VOICE_ASK, MOD_CONTROL | MOD_ALT, 'V');
-    RegisterHotKey(hwnd_, HOTKEY_DICTATE, MOD_CONTROL | MOD_ALT, 'D');
-    RegisterHotKey(hwnd_, HOTKEY_POINT_ASK, MOD_CONTROL | MOD_ALT, 'P');
-    RegisterHotKey(hwnd_, HOTKEY_RED_PEN, MOD_CONTROL | MOD_ALT, 'K');
-    RegisterHotKey(hwnd_, HOTKEY_PANIC_STOP, MOD_CONTROL | MOD_SHIFT, VK_SPACE);
     RegisterHotKey(hwnd_, HOTKEY_TOGGLE_SHORT, MOD_ALT, VK_OEM_3); // Alt+` expand/collapse
-    RegisterHotKey(hwnd_, HOTKEY_DICTATE_SHORT, MOD_ALT, 'X');     // Alt+X dictate
-    RegisterHotKey(hwnd_, HOTKEY_POINT_SHORT, MOD_ALT, 'Q');       // Alt+Q point & lasso
     RegisterHotKey(hwnd_, HOTKEY_RESET_POS, MOD_CONTROL | MOD_ALT, 'R'); // Ctrl+Alt+R reset island position
-    RegisterHotKey(hwnd_, HOTKEY_STEALTH, MOD_ALT | MOD_SHIFT, 'S');     // Alt+Shift+S toggle Stealth screen-share hide
-    RegisterHotKey(hwnd_, HOTKEY_CLICKTHRU, MOD_ALT | MOD_SHIFT, 'C');   // Alt+Shift+C toggle Click-Through
-    RegisterHotKey(hwnd_, HOTKEY_COPILOT_ASK, MOD_ALT | MOD_SHIFT, 'A'); // Alt+Shift+A analyze screen + live transcript
-    RegisterHotKey(hwnd_, HOTKEY_OCR_SNIP, MOD_ALT | MOD_SHIFT, 'O');    // Alt+Shift+O offline Windows OCR snip to clipboard
-
-    overlay_.Init(hInst_);
-    AssistantCallbacks acb;
-    acb.showToast = [this](const std::wstring& msg) { ShowToast(msg); };
-    acb.switchTab = [this](int subTab) {
-        SwitchTab(IslandTab::AI);
-        if (subTab >= 0 && subTab <= 4) aiSubTab_ = subTab;
-        SetExpanded(true);
-    };
-    acb.startTimer = [this](double mins) {
-        timer_.running = true;
-        timer_.finished = false;
-        timer_.stopwatch = false;
-        timer_.totalSec = mins * 60.0;
-        timer_.remainingSec = timer_.totalSec;
-        timer_.lastTick = std::chrono::steady_clock::now();
-        EnsureFastTimer();
-    };
-    acb.toggleMicMute = [this]() { media_.ToggleMicMute(); };
-    acb.adjustVolume = [this](float dv) { media_.AdjustMasterVolume(dv); volumeToast_ = 1.6f; };
-    acb.setMute = [this](bool mu) { if (media_.GetSnapshot().masterMuted != mu) media_.ToggleMute(); };
-    acb.mediaPlayPause = [this]() { media_.PlayPause(); };
-    acb.mediaNext = [this]() { media_.Next(); };
-    acb.mediaPrev = [this]() { media_.Previous(); };
-    acb.adjustBrightness = [this](int dp) { brightnessPct_ = brightness_.Adjust(dp, activeMonitor_); brightnessToast_ = 1.6f; };
-    acb.notifyUi = [this](const std::wstring& code) {
-        if (code == L"ASK_FIRST") {
-            userWantsVisible_ = true;
-            EnsureFastTimer();
-        }
-    };
-    acb.getIslandAnchorPx = [this]() -> POINT {
-        POINT org{0, 0};
-        ClientToScreen(hwnd_, &org);
-        D2D1_RECT_F b = renderer_.GetCurrentBounds();
-        return POINT{
-            org.x + static_cast<LONG>(((b.left + b.right) * 0.5f) * dpiScale_),
-            org.y + static_cast<LONG>(b.bottom * dpiScale_)
-        };
-    };
-    assistant_.Init(hwnd_, &vault_, &overlay_, std::move(acb));
-    std::thread([this]() {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        vault_.Load();
-        // Let logon settle cleanly before crawling user folders
-        for (int i = 0; i < 15 && hwnd_ && IsWindow(hwnd_); ++i) {
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-        if (hwnd_ && IsWindow(hwnd_)) {
-            vault_.ReindexFolders();
-            PostMessageW(hwnd_, WM_APP + 220, 0, 0);
-        }
-    }).detach();
 
     // Sample wallpaper accent synchronously after window creation for immediate theme colors
     if (SampleWallpaperAccent(wallpaperAccent_)) {
@@ -338,8 +247,6 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
     sensors_.Start(hwnd_);
     toastWatcher_.SetEnabled(store_.GetSettings().enableNotifications);
     toastWatcher_.Start(hwnd_, WM_TOAST_WATCH);
-    assistant_.SetCopilotProfile(store_.GetSettings().copilotProfile);
-    ApplyStealthAndWindowFlags();
     RefreshUserThemeAndPlugins();
     // Defer the first weather refresh to the idle timer so network lookups
     // (geolocation + forecast) don't block startup right after boot.
@@ -371,20 +278,6 @@ bool FluidicIslandApp::Init(HINSTANCE hInst) {
 void FluidicIslandApp::EnsureFastTimer() {
     if (!hwnd_) return;
     fastTimerActive_ = true;
-}
-
-void FluidicIslandApp::ApplyStealthAndWindowFlags() {
-    auto s = store_.GetSettings();
-    if (hwnd_ && IsWindow(hwnd_)) {
-        SetWindowDisplayAffinity(hwnd_, s.stealthMode ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
-        LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-        if (s.clickThrough) ex |= WS_EX_TRANSPARENT;
-        else ex &= ~WS_EX_TRANSPARENT;
-        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex);
-    }
-    if (overlay_.GetHwnd() && IsWindow(overlay_.GetHwnd())) {
-        SetWindowDisplayAffinity(overlay_.GetHwnd(), s.stealthMode ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
-    }
 }
 
 void FluidicIslandApp::RefreshUserThemeAndPlugins() {
@@ -700,8 +593,6 @@ void FluidicIslandApp::ExitEditMode(bool commit) {
         } else if (editMode_ == 2) {
             store_.SetQuickNote(editBuffer_);
             ShowToast(L"Note saved");
-        } else if (editMode_ == 3 && !editBuffer_.empty()) {
-            assistant_.SubmitAsk(editBuffer_);
         }
     }
     editMode_ = 0;
@@ -910,9 +801,6 @@ void FluidicIslandApp::ShowTrayMenu() {
     if (std::fabs(browserOffsetDip_) > 1.0f) {
         AppendMenuW(menu, MF_STRING, CMD_TRAY_RESET_POS, L"Reset Island Position (Ctrl+Alt+R)");
     }
-    AppendMenuW(menu, MF_STRING | (s.stealthMode ? MF_CHECKED : 0), CMD_TRAY_STEALTH, L"Stealth Overlay (Hidden in Share) [Alt+Shift+S]");
-    AppendMenuW(menu, MF_STRING | (s.clickThrough ? MF_CHECKED : 0), CMD_TRAY_CLICKTHRU, L"Click-Through Mode [Alt+Shift+C]");
-    AppendMenuW(menu, MF_STRING, CMD_TRAY_COPILOT, L"Live Meeting Copilot [Alt+Shift+A]");
     AppendMenuW(menu, MF_STRING, CMD_TRAY_MIC, L"Toggle Mic Mute (Ctrl+Alt+M)");
     AppendMenuW(menu, MF_STRING | (s.launchAtLogin ? MF_CHECKED : 0), CMD_TRAY_AUTOSTART, L"Launch at Windows Sign-in");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1161,28 +1049,9 @@ static void DescribeHitZone(const HitZone& hz, bool expanded, std::wstring& outN
         case HitAction::TimerAdjust: outName = (hz.payload >= 0) ? L"Add One Minute" : L"Subtract One Minute"; outAutoId = L"TimerAdjust"; return;
         case HitAction::MediaShuffle: outName = L"Toggle Shuffle"; outAutoId = L"MediaShuffle"; return;
         case HitAction::MediaRepeat: outName = L"Toggle Repeat"; outAutoId = L"MediaRepeat"; return;
-        case HitAction::AiSubTab:
-            outName = L"AI Subtab " + std::to_wstring(hz.payload);
-            outAutoId = L"AiSubTab_" + std::to_wstring(hz.payload);
-            return;
-        case HitAction::AiStartEdit: outName = L"Ask Input"; outAutoId = L"AiStartEdit"; return;
-        case HitAction::AiAskFirstAccept: outName = L"Ask First Yes"; outAutoId = L"AiAskFirstAccept"; return;
-        case HitAction::AiAskFirstDecline: outName = L"Ask First No"; outAutoId = L"AiAskFirstDecline"; return;
-        case HitAction::AiCopilotToggle: outName = L"Toggle Live Meeting Copilot"; outAutoId = L"AiCopilotToggle"; return;
-        case HitAction::AiCopilotProfile: outName = L"Cycle Copilot Profile"; outAutoId = L"AiCopilotProfile"; return;
-        case HitAction::AiCopilotMic: outName = L"Toggle Copilot Mic Capture"; outAutoId = L"AiCopilotMic"; return;
-        case HitAction::AiCopilotAuto: outName = L"Toggle Copilot Auto Answer"; outAutoId = L"AiCopilotAuto"; return;
-        case HitAction::AiCopilotScreenAsk: outName = L"Analyze Screen With Copilot"; outAutoId = L"AiCopilotScreenAsk"; return;
-        case HitAction::AiCopilotContext: outName = L"Edit Copilot Context"; outAutoId = L"AiCopilotContext"; return;
-        case HitAction::AiCopilotScroll: outName = (hz.payload < 0) ? L"Scroll Copilot Up" : L"Scroll Copilot Down"; outAutoId = L"AiCopilotScroll"; return;
-        case HitAction::AiCopilotCopy: outName = L"Copy Copilot Answer"; outAutoId = L"AiCopilotCopy"; return;
-        case HitAction::AiOcrSnip: outName = L"Offline OCR Screen Snip"; outAutoId = L"AiOcrSnip"; return;
         case HitAction::ShelfOcr: outName = L"Extract Text via Offline OCR"; outAutoId = L"ShelfOcr_" + std::to_wstring(hz.payload); return;
         case HitAction::NotifActivate: outName = L"Copy Windows Notification"; outAutoId = L"NotifActivate"; return;
         case HitAction::NotifDismiss: outName = L"Dismiss Notification"; outAutoId = L"NotifDismiss"; return;
-        case HitAction::SettingStealth: outName = L"Toggle Stealth Overlay"; outAutoId = L"SettingStealth"; return;
-        case HitAction::SettingClickThrough: outName = L"Toggle Click-Through"; outAutoId = L"SettingClickThrough"; return;
-        case HitAction::SettingStealthOpacity: outName = L"Cycle Stealth Opacity"; outAutoId = L"SettingStealthOpacity"; return;
         case HitAction::OpenUserTheme: outName = L"Open User theme.json"; outAutoId = L"OpenUserTheme"; return;
         case HitAction::RunUserPlugin: outName = L"Run Plugin " + std::to_wstring(hz.payload); outAutoId = L"RunUserPlugin_" + std::to_wstring(hz.payload); return;
         default: outName = L"Island Control"; outAutoId = L"Control_" + std::to_wstring(static_cast<int>(hz.action)); return;
@@ -1366,14 +1235,6 @@ void FluidicIslandApp::Tick() {
         if (btToast_ > 0.01f) targetW = std::max(targetW, 294.0f);
         if (notifBannerRemaining_ > 0.02f) targetW = std::max(targetW, 342.0f);
         if (dragHover_ > 0.01f) targetW = 298.0f;
-        auto aiSnapTmp = assistant_.GetSnapshot();
-        if (aiSnapTmp.askFirst.active || morningBannerActive_ ||
-            aiSnapTmp.phase == AssistantPhase::Listening ||
-            aiSnapTmp.phase == AssistantPhase::Dictating ||
-            aiSnapTmp.phase == AssistantPhase::Thinking ||
-            aiSnapTmp.phase == AssistantPhase::HandsWorking) {
-            targetW = std::max(targetW, 344.0f);
-        }
         targetW += 6.0f * hoverSpring_.val;
         targetH += 1.5f * hoverSpring_.val;
     }
@@ -1533,42 +1394,6 @@ void FluidicIslandApp::Tick() {
     model.hasUserAccent = userTheme_.hasAccent;
     model.userPlugins = userPlugins_;
 
-    assistant_.Tick(dt);
-    model.aiSubTab = aiSubTab_;
-    model.aiState = assistant_.GetSnapshot();
-    model.whisperAvailable = assistant_.IsWhisperAvailable();
-    model.whisperDownloading = assistant_.IsWhisperDownloading();
-    if (expanded_ && activeTab_ == IslandTab::AI) {
-        model.vaultFolders = vault_.GetFolders();
-        model.vaultDeadlines = vault_.GetDeadlines();
-        model.constellation = vault_.GetConstellation();
-        model.routines = vault_.GetRoutines();
-        model.guides = vault_.GetGuides();
-        model.watches = vault_.GetWatches();
-        model.diary = vault_.GetRecentDiary(6);
-        model.morning = vault_.GetMorningConfig();
-    }
-    if (!morningOfferDone_ && animTimeSec_ > 2.5) {
-        morningOfferDone_ = true;
-        if (vault_.ShouldOfferMorningToday()) {
-            morningBannerActive_ = true;
-            morningCountdownSec_ = 5.0f;
-        }
-    }
-    if (morningBannerActive_) {
-        morningCountdownSec_ -= dt;
-        if (morningCountdownSec_ <= 0.0f) {
-            morningBannerActive_ = false;
-            auto mc = vault_.GetMorningConfig();
-            if (mc.mode == 0) {
-                vault_.MarkMorningRanToday();
-                ShowToast(L"Morning Brief ready in AI tab");
-            } else {
-                vault_.MarkMorningRanToday();
-            }
-        }
-    }
-
     // --- Three-layer theme blending (synced with FluidicWall taskbar) ---
     static float songBlend_ = 0.0f;
     static float audioBlend_ = 0.0f;
@@ -1640,9 +1465,6 @@ void FluidicIslandApp::Tick() {
     model.adaptiveAccent = liveA;
     model.adaptiveSecondary = liveB;
 
-    overlay_.SetAccentColor(liveA);
-    overlay_.Tick(dt, animTimeSec_);
-
     renderer_.Render(model);
 
     {
@@ -1689,9 +1511,7 @@ void FluidicIslandApp::Tick() {
                     overlayMoving || scrollOverlayAlpha_ > 0.01f ||
                     micToast_ > 0.0f || btToast_ > 0.0f || statusToastAlpha_ > 0.0f ||
                     tabFadeAlpha_ < 1.0f || insideBounds_ || browserPeekRevealed_ || mirrorActive_ ||
-                    overlay_.HasActiveVisuals() || morningBannerActive_ || notifBannerAlpha_ > 0.01f ||
-                    model.aiState.phase != AssistantPhase::Idle ||
-                    model.aiState.copilot.active || model.aiState.copilot.streaming);
+                    notifBannerAlpha_ > 0.01f);
     bool wantAmbient = !needFast && !shouldHide && hasSyncedWaveTelemetry_ && liveThemeLiquidGlass_;
     if (needFast && !fastTimerActive_) {
         if (ambientTimerActive_) {
@@ -2225,235 +2045,6 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
                 }
             }
             break;
-        case HitAction::ShelfIngestVault: {
-            auto sh = store_.GetShelf();
-            if (static_cast<size_t>(hz.payload) < sh.size()) {
-                int added = vault_.IngestFile(sh[static_cast<size_t>(hz.payload)].path);
-                if (added > 0) {
-                    for (const auto& dl : vault_.GetDeadlines()) {
-                        if (!dl.done) store_.AddTodo(dl.dateIso + L" · " + dl.title);
-                    }
-                    ShowToast(L"Added " + std::to_wstring(added) + L" deadline(s) to Vault");
-                } else {
-                    ShowToast(L"Indexed into Vault");
-                }
-                aiSubTab_ = 2;
-                SwitchTab(IslandTab::AI);
-            }
-            break;
-        }
-        case HitAction::AiSubTab:
-            aiSubTab_ = std::clamp(hz.payload, 0, 4);
-            if (editMode_ != 0 && aiSubTab_ != 0) ExitEditMode(false);
-            break;
-        case HitAction::AiStartEdit:
-            EnterEditMode(3);
-            break;
-        case HitAction::AiToggleVoice:
-            assistant_.ToggleVoiceAsk();
-            EnsureFastTimer();
-            break;
-        case HitAction::AiToggleDictate:
-            assistant_.ToggleDictation();
-            EnsureFastTimer();
-            break;
-        case HitAction::AiPointAsk: {
-            POINT pt{};
-            GetCursorPos(&pt);
-            assistant_.TriggerPointAndAsk(pt);
-            EnsureFastTimer();
-            break;
-        }
-        case HitAction::AiRedPen:
-            assistant_.TriggerRedPenCheck();
-            EnsureFastTimer();
-            break;
-        case HitAction::AiClearOverlay:
-            overlay_.ClearAll();
-            ShowToast(L"Cleared overlay");
-            break;
-        case HitAction::AiKeepGuide:
-            assistant_.KeepLastPointGuide();
-            break;
-        case HitAction::AiSaveRoutine:
-            assistant_.SaveLastAsRoutine();
-            break;
-        case HitAction::AiRunRoutine: {
-            auto rts = vault_.GetRoutines();
-            if (static_cast<size_t>(hz.payload) < rts.size()) {
-                assistant_.RunRoutine(rts[static_cast<size_t>(hz.payload)]);
-            }
-            break;
-        }
-        case HitAction::AiDeleteRoutine:
-            vault_.RemoveRoutine(static_cast<size_t>(hz.payload));
-            break;
-        case HitAction::AiToggleDeadline:
-            vault_.ToggleDeadlineDone(static_cast<size_t>(hz.payload));
-            break;
-        case HitAction::AiAddFolder: {
-            BROWSEINFOW bi{};
-            bi.hwndOwner = hwnd_;
-            bi.lpszTitle = L"Select Folder for FluidicIsland Vault";
-            bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-            PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-            if (pidl) {
-                wchar_t fPath[MAX_PATH]{};
-                if (SHGetPathFromIDListW(pidl, fPath)) {
-                    std::wstring fp = fPath;
-                    std::thread([this, fp]() {
-                        if (vault_.AddFolder(fp)) ShowToast(L"Folder indexed into Vault");
-                        if (IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
-                    }).detach();
-                }
-                CoTaskMemFree(pidl);
-            }
-            break;
-        }
-        case HitAction::AiToggleFolder:
-            std::thread([this, idx = static_cast<size_t>(hz.payload)]() {
-                vault_.ToggleFolder(idx);
-                if (IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
-            }).detach();
-            break;
-        case HitAction::AiRemoveFolder:
-            std::thread([this, idx = static_cast<size_t>(hz.payload)]() {
-                vault_.RemoveFolder(idx);
-                if (IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
-            }).detach();
-            break;
-        case HitAction::AiAddWatchFromClip: {
-            auto clips = store_.GetClipboardHistory();
-            if (!clips.empty() && clips[0].isUrl) {
-                vault_.AddWatch(clips[0].text, L"");
-                ShowToast(L"Watching URL: " + clips[0].preview.substr(0, 22));
-            } else {
-                ShowToast(L"Copy an https:// URL first");
-            }
-            break;
-        }
-        case HitAction::AiPollWatches:
-            if (!watchPollBusy_) {
-                watchPollBusy_ = true;
-                std::thread([this]() {
-                    std::vector<std::wstring> chg;
-                    bool any = vault_.PollDueWatches(chg);
-                    watchPollBusy_ = false;
-                    if (any && !chg.empty()) ShowToast(L"Updated: " + chg[0]);
-                    else ShowToast(L"Watches checked");
-                    if (hwnd_) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
-                }).detach();
-            }
-            break;
-        case HitAction::AiRemoveWatch:
-            vault_.RemoveWatch(static_cast<size_t>(hz.payload));
-            break;
-        case HitAction::AiClearWatchFlag:
-            vault_.ClearWatchFlag(static_cast<size_t>(hz.payload));
-            break;
-        case HitAction::AiRunMorning:
-            morningBannerActive_ = false;
-            assistant_.RunMorningRoutine();
-            break;
-        case HitAction::AiSkipMorning:
-            morningBannerActive_ = false;
-            vault_.MarkMorningRanToday();
-            ShowToast(L"Skipped morning brief");
-            break;
-        case HitAction::AiCycleMorningMode:
-            vault_.CycleMorningMode();
-            break;
-        case HitAction::AiToggleCoach: {
-            auto st = assistant_.GetSnapshot();
-            if (st.coach.active) assistant_.StopCoach();
-            else assistant_.StartCoach(st.coach.trackIdx, st.coach.durationMin);
-            break;
-        }
-        case HitAction::AiCycleCoachTrack: {
-            auto st = assistant_.GetSnapshot();
-            assistant_.StartCoach((st.coach.trackIdx + 1) % 4, st.coach.durationMin);
-            break;
-        }
-        case HitAction::AiCycleCoachMins: {
-            auto st = assistant_.GetSnapshot();
-            int nxt = (st.coach.durationMin == 1) ? 3 : ((st.coach.durationMin == 3) ? 5 : ((st.coach.durationMin == 5) ? 10 : 1));
-            assistant_.StartCoach(st.coach.trackIdx, nxt);
-            break;
-        }
-        case HitAction::AiPasteKey:
-            assistant_.ImportKeyFromClipboard(hwnd_);
-            break;
-        case HitAction::AiCycleProvider:
-            assistant_.CycleProvider();
-            break;
-        case HitAction::AiToggleHands: {
-            auto st = assistant_.GetSnapshot();
-            assistant_.SetHandsEnabled(!st.handsEnabled);
-            ShowToast(!st.handsEnabled ? L"Hands: ON (Ask First enabled)" : L"Hands: OFF");
-            break;
-        }
-        case HitAction::AiToggleVoiceReply: {
-            auto st = assistant_.GetSnapshot();
-            assistant_.SetVoiceReply(!st.voiceReply);
-            break;
-        }
-        case HitAction::AiAskFirstAccept:
-            assistant_.ResolveAskFirst(true);
-            EnsureFastTimer();
-            break;
-        case HitAction::AiAskFirstDecline:
-            assistant_.ResolveAskFirst(false);
-            EnsureFastTimer();
-            break;
-        case HitAction::AiRemoveGuide:
-            vault_.RemoveGuide(static_cast<size_t>(hz.payload));
-            break;
-        case HitAction::AiInstallWhisper:
-            assistant_.InstallWhisperAsync();
-            ShowToast(L"Setting up Whisper...");
-            break;
-        case HitAction::AiCopilotToggle:
-            assistant_.ToggleLiveCopilot();
-            EnsureFastTimer();
-            break;
-        case HitAction::AiCopilotProfile: {
-            assistant_.CycleCopilotProfile();
-            auto s = store_.GetSettings();
-            s.copilotProfile = assistant_.GetSnapshot().copilot.profile;
-            store_.UpdateSettings(s);
-            break;
-        }
-        case HitAction::AiCopilotMic:
-            assistant_.ToggleCopilotIncludeMic();
-            break;
-        case HitAction::AiCopilotAuto:
-            assistant_.ToggleCopilotAutoAnswer();
-            break;
-        case HitAction::AiCopilotScreenAsk:
-            assistant_.TriggerCopilotScreenAsk();
-            EnsureFastTimer();
-            break;
-        case HitAction::AiCopilotContext:
-            assistant_.OpenCopilotContextFile();
-            break;
-        case HitAction::AiCopilotScroll:
-            assistant_.ScrollCopilotAnswer(hz.payload < 0 ? -42.0f : 42.0f);
-            break;
-        case HitAction::AiCopilotCopy: {
-            auto ans = assistant_.GetSnapshot().copilot.liveAnswer;
-            if (!ans.empty()) {
-                store_.CopyTextToClipboard(hwnd_, ans);
-                ShowToast(L"Copilot answer copied");
-            } else {
-                ShowToast(L"No Copilot answer yet");
-            }
-            break;
-        }
-        case HitAction::AiOcrSnip:
-            SetExpanded(false);
-            assistant_.RunOcrSnipAndCopy();
-            EnsureFastTimer();
-            break;
         case HitAction::ShelfOcr: {
             auto sh = store_.GetShelf();
             if (static_cast<size_t>(hz.payload) < sh.size()) {
@@ -2495,32 +2086,6 @@ void FluidicIslandApp::HandleHit(const HitZone& hz, float xDip) {
             notifUnreadCount_ = 0;
             activeNotif_ = {};
             break;
-        case HitAction::SettingStealth: {
-            auto s = store_.GetSettings();
-            s.stealthMode = !s.stealthMode;
-            store_.UpdateSettings(s);
-            ApplyStealthAndWindowFlags();
-            ShowToast(s.stealthMode ? L"Stealth Capture Hide: ON" : L"Stealth Capture Hide: OFF");
-            break;
-        }
-        case HitAction::SettingClickThrough: {
-            auto s = store_.GetSettings();
-            s.clickThrough = !s.clickThrough;
-            store_.UpdateSettings(s);
-            ApplyStealthAndWindowFlags();
-            ShowToast(s.clickThrough ? L"Click-Through: ON (Alt+Shift+C to exit)" : L"Click-Through: OFF");
-            break;
-        }
-        case HitAction::SettingStealthOpacity: {
-            auto s = store_.GetSettings();
-            if (s.stealthOpacity > 0.94f) s.stealthOpacity = 0.88f;
-            else if (s.stealthOpacity > 0.82f) s.stealthOpacity = 0.74f;
-            else if (s.stealthOpacity > 0.66f) s.stealthOpacity = 0.58f;
-            else s.stealthOpacity = 1.0f;
-            store_.UpdateSettings(s);
-            ShowToast(L"Opacity: " + std::to_wstring(static_cast<int>(std::lround(s.stealthOpacity * 100.0f))) + L"%");
-            break;
-        }
         case HitAction::OpenUserTheme: {
             RefreshUserThemeAndPlugins();
             ShellExecuteW(nullptr, L"open", (GetDataDir() + L"\\theme.json").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -2589,75 +2154,8 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == TIMER_IDLE) {
                 if (!trayAdded_) InitTrayIcon();
                 weather_.Refresh(false);
-                auto nowT = std::chrono::steady_clock::now();
-                if (!watchPollBusy_ && (lastWatchPoll_.time_since_epoch().count() == 0 ||
-                    std::chrono::duration_cast<std::chrono::seconds>(nowT - lastWatchPoll_).count() >= 180)) {
-                    lastWatchPoll_ = nowT;
-                    watchPollBusy_ = true;
-                    std::thread([this]() {
-                        std::vector<std::wstring> chg;
-                        bool any = vault_.PollDueWatches(chg);
-                        watchPollBusy_ = false;
-                        if (any && !chg.empty()) {
-                            ShowToast(L"Page updated: " + chg[0]);
-                            if (hwnd_) PostMessageW(hwnd_, WM_APP + 220, 0, 0);
-                        }
-                    }).detach();
-                }
             }
             if (wp == TIMER_FG) {
-                // Exact port of companion/src/voice/ptt-chord.js + companion/src/dictate.js
-                bool lc = (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0;
-                bool rc = (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
-                bool la = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
-                bool ra = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
-                bool ctrl = lc || rc || ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
-                bool alt  = la || ra || ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0);
-                bool win  = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
-                bool shf  = ((GetAsyncKeyState(VK_LSHIFT) | GetAsyncKeyState(VK_RSHIFT) | GetAsyncKeyState(VK_SHIFT)) & 0x8000) != 0;
-                bool altGr = lc && ra && !la && !rc;
-                bool extraKey = ((GetAsyncKeyState(VK_SPACE) | GetAsyncKeyState('V') | GetAsyncKeyState('D') |
-                                  GetAsyncKeyState('P') | GetAsyncKeyState('K') | GetAsyncKeyState('M') |
-                                  GetAsyncKeyState('I') | GetAsyncKeyState(VK_DELETE) | GetAsyncKeyState(VK_TAB)) & 0x8000) != 0;
-
-                // 1. Ctrl+Alt Push-to-Talk: starts immediately on down so first syllables are never clipped!
-                if (ctrl && alt && !altGr && !win && !shf && !extraKey) {
-                    if (!ctrlAltHolding_ && !ctrlAltCancel_) {
-                        ctrlAltHolding_ = true;
-                        ctrlAltDownAt_ = std::chrono::steady_clock::now();
-                        assistant_.BeginHoldVoiceAsk();
-                        EnsureFastTimer();
-                        Tick();
-                    }
-                } else {
-                    if (ctrlAltHolding_) {
-                        auto heldMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - ctrlAltDownAt_).count();
-                        ctrlAltHolding_ = false;
-                        // Cancel if user hit a 3rd key or merely tapped <300ms (TAP_MS)
-                        assistant_.StopAudioCaptureAndRun(extraKey || heldMs < 300);
-                        EnsureFastTimer();
-                        Tick();
-                    }
-                    ctrlAltCancel_ = extraKey;
-                }
-
-                // 2. Ctrl+Win Push-to-Dictate (exact companion/src/dictate.js chord)
-                if (ctrl && win && !alt && !shf && !extraKey) {
-                    if (!ctrlWinHolding_) {
-                        ctrlWinHolding_ = true;
-                        ctrlAltDownAt_ = std::chrono::steady_clock::now();
-                        assistant_.BeginHoldDictation();
-                        EnsureFastTimer();
-                        Tick();
-                    }
-                } else if (ctrlWinHolding_) {
-                    auto heldMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - ctrlAltDownAt_).count();
-                    ctrlWinHolding_ = false;
-                    assistant_.StopAudioCaptureAndRun(extraKey || heldMs < 300);
-                    EnsureFastTimer();
-                    Tick();
-                }
-
                 bool activeNow = (store_.GetSettings().posMode == 0) && CheckBrowserDodgeActive();
                 bool fsNow = sensors_.GetSnapshot().fullscreenAppActive;
                 if (fsNow != lastFgFsActive_ ||
@@ -2718,57 +2216,8 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 SetDesktopIconsVisible(s.showDesktopIcons);
                 ShowToast(s.showDesktopIcons ? L"Desktop Icons: ON" : L"Desktop Icons: OFF");
                 Tick();
-            } else if (wp == HOTKEY_VOICE_ASK) {
-                assistant_.ToggleVoiceAsk();
-                EnsureFastTimer();
-                Tick();
-            } else if (wp == HOTKEY_DICTATE || wp == HOTKEY_DICTATE_SHORT) {
-                assistant_.ToggleDictation();
-                EnsureFastTimer();
-                Tick();
-            } else if (wp == HOTKEY_POINT_ASK || wp == HOTKEY_POINT_SHORT) {
-                POINT pt{};
-                GetCursorPos(&pt);
-                assistant_.TriggerPointAndAsk(pt);
-                EnsureFastTimer();
-                Tick();
-            } else if (wp == HOTKEY_RED_PEN) {
-                assistant_.TriggerRedPenCheck();
-                EnsureFastTimer();
-                Tick();
-            } else if (wp == HOTKEY_PANIC_STOP) {
-                assistant_.StopAll();
-                if (expanded_) SetExpanded(false);
-                EnsureFastTimer();
-                Tick();
             } else if (wp == HOTKEY_RESET_POS) {
                 ResetIslandPosition();
-            } else if (wp == HOTKEY_STEALTH) {
-                auto s = store_.GetSettings();
-                s.stealthMode = !s.stealthMode;
-                store_.UpdateSettings(s);
-                ApplyStealthAndWindowFlags();
-                ShowToast(s.stealthMode ? L"Stealth Capture Hide: ON" : L"Stealth Capture Hide: OFF");
-                Tick();
-            } else if (wp == HOTKEY_CLICKTHRU) {
-                auto s = store_.GetSettings();
-                s.clickThrough = !s.clickThrough;
-                store_.UpdateSettings(s);
-                ApplyStealthAndWindowFlags();
-                ShowToast(s.clickThrough ? L"Click-Through: ON (Alt+Shift+C to exit)" : L"Click-Through: OFF");
-                Tick();
-            } else if (wp == HOTKEY_COPILOT_ASK) {
-                SwitchTab(IslandTab::AI);
-                aiSubTab_ = 1;
-                SetExpanded(true);
-                assistant_.TriggerCopilotScreenAsk();
-                EnsureFastTimer();
-                Tick();
-            } else if (wp == HOTKEY_OCR_SNIP) {
-                if (expanded_) SetExpanded(false);
-                assistant_.RunOcrSnipAndCopy();
-                EnsureFastTimer();
-                Tick();
             }
             return 0;
         }
@@ -2788,7 +2237,7 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 EnsureFastTimer();
             }
             if (editMode_ != 0 && hz.action != HitAction::EditTodoStart && hz.action != HitAction::EditNoteStart &&
-                hz.action != HitAction::PasteNoteFromClip && hz.action != HitAction::AiStartEdit) {
+                hz.action != HitAction::PasteNoteFromClip) {
                 ExitEditMode(true);
             }
             bool ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -2998,7 +2447,6 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (wp == VK_ESCAPE) {
-                if (overlay_.HasActiveVisuals()) overlay_.ClearAnnotations();
                 if (expanded_) SetExpanded(false);
             }
             else if (wp == VK_LEFT && expanded_) {
@@ -3066,32 +2514,6 @@ LRESULT FluidicIslandApp::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 case CMD_TRAY_RESET_POS:
                     ResetIslandPosition();
-                    break;
-                case CMD_TRAY_STEALTH: {
-                    auto s = store_.GetSettings();
-                    s.stealthMode = !s.stealthMode;
-                    store_.UpdateSettings(s);
-                    ApplyStealthAndWindowFlags();
-                    ShowToast(s.stealthMode ? L"Stealth Capture Hide: ON" : L"Stealth Capture Hide: OFF");
-                    Tick();
-                    break;
-                }
-                case CMD_TRAY_CLICKTHRU: {
-                    auto s = store_.GetSettings();
-                    s.clickThrough = !s.clickThrough;
-                    store_.UpdateSettings(s);
-                    ApplyStealthAndWindowFlags();
-                    ShowToast(s.clickThrough ? L"Click-Through: ON" : L"Click-Through: OFF");
-                    Tick();
-                    break;
-                }
-                case CMD_TRAY_COPILOT:
-                    SwitchTab(IslandTab::AI);
-                    aiSubTab_ = 1;
-                    SetExpanded(true);
-                    if (!assistant_.GetSnapshot().copilot.active) assistant_.ToggleLiveCopilot();
-                    EnsureFastTimer();
-                    Tick();
                     break;
                 case CMD_TRAY_MIC: {
                     bool muted = media_.ToggleMicMute();

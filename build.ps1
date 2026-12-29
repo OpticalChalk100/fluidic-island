@@ -22,11 +22,7 @@ $sources = @(
     "$PSScriptRoot\src\sensors.cpp",
     "$PSScriptRoot\src\clipboard_shelf.cpp",
     "$PSScriptRoot\src\extras.cpp",
-    "$PSScriptRoot\src\knowledge_vault.cpp",
-    "$PSScriptRoot\src\screen_overlay.cpp",
     "$PSScriptRoot\src\winrt_extras.cpp",
-    "$PSScriptRoot\src\nus_whisper.cpp",
-    "$PSScriptRoot\src\assistant_engine.cpp",
     $resObj
 )
 

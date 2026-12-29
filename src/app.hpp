@@ -6,9 +6,7 @@
 #include "renderer.hpp"
 #include "extras.hpp"
 #include "uia_provider.hpp"
-#include "knowledge_vault.hpp"
-#include "screen_overlay.hpp"
-#include "assistant_engine.hpp"
+#include "winrt_extras.hpp"
 
 class FluidicIslandApp {
 public:
@@ -55,9 +53,6 @@ public:
     PhoneShareServer phoneShare_;
     CameraMirror mirror_;
     WeatherMonitor weather_;
-    KnowledgeVault vault_;
-    ScreenOverlay overlay_;
-    AssistantEngine assistant_;
     ToastNotificationWatcher toastWatcher_;
     ShelfDropTarget* dropTarget_ = nullptr;
 
@@ -139,17 +134,6 @@ public:
     std::wstring editBuffer_;
 
     int systemSubTab_ = 0;
-    int aiSubTab_ = 0;
-    bool morningBannerActive_ = false;
-    bool morningOfferDone_ = false;
-    float morningCountdownSec_ = 0.0f;
-    std::chrono::steady_clock::time_point lastWatchPoll_{};
-    bool watchPollBusy_ = false;
-    bool ctrlAltDown_ = false;
-    bool ctrlAltCancel_ = false;
-    bool ctrlAltHolding_ = false;
-    bool ctrlWinHolding_ = false;
-    std::chrono::steady_clock::time_point ctrlAltDownAt_{};
     bool hasWallpaperAccent_ = false;
     D2D1_COLOR_F wallpaperAccent_{0.35f, 0.80f, 1.00f, 1.0f};
     bool hasFluidicWallTheme_ = false;
@@ -170,7 +154,6 @@ public:
     std::chrono::steady_clock::time_point lastPwCheck_{};
     void RefreshWallpaperAccentAsync();
     void RefreshFluidicWallTheme();
-    void ApplyStealthAndWindowFlags();
     void RefreshUserThemeAndPlugins();
 
     CapturedToastNotif activeNotif_{};

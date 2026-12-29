@@ -593,7 +593,7 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
 ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
     ThemePalette pal = GetPalette(m.settings.themeIndex);
 
-    // FluidicWall theme takes highest priority — always match FluidicWall's taskbar theme & keep vibrant glass glow
+    // FluidicWall theme takes highest priority â€” always match FluidicWall's taskbar theme & keep vibrant glass glow
     if (m.hasFluidicWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
         auto boostVibrant = [](D2D1_COLOR_F c) {
             float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
@@ -702,9 +702,9 @@ ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
     }
 
     // Use the three-layer blended accent colors computed in app.cpp Tick():
-    // adaptiveAccent/adaptiveSecondary already include wallpaper → song → screen blending
+    // adaptiveAccent/adaptiveSecondary already include wallpaper â†’ song â†’ screen blending
     if (m.settings.wallpaperSync && m.hasWallpaperAccent) {
-        // Three-layer blended colors (wallpaper → song → screen)
+        // Three-layer blended colors (wallpaper â†’ song â†’ screen)
         // Top = adaptiveAccent (song primary), Bottom = adaptiveSecondary (song secondary)
         // This creates a real gradient between song cover colors.
         D2D1_COLOR_F ac = m.adaptiveAccent;
@@ -1220,11 +1220,6 @@ void IslandRenderer::DrawTabGlyph(int tabIdx, const D2D1_RECT_F& r, D2D1_COLOR_F
             dc_->DrawLine(D2D1::Point2F(cx - 4.0f, cy), D2D1::Point2F(cx + 4.0f, cy), brush_.Get(), 1.3f);
             dc_->DrawLine(D2D1::Point2F(cx - 4.0f, cy + 2.6f), D2D1::Point2F(cx + 2.0f, cy + 2.6f), brush_.Get(), 1.3f);
             break;
-        case 7:
-            dc_->DrawLine(D2D1::Point2F(cx, cy - 4.5f), D2D1::Point2F(cx, cy + 4.5f), brush_.Get(), 1.3f);
-            dc_->DrawLine(D2D1::Point2F(cx - 4.5f, cy), D2D1::Point2F(cx + 4.5f, cy), brush_.Get(), 1.3f);
-            dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 1.8f, 1.8f), brush_.Get());
-            break;
         default: break;
     }
 }
@@ -1614,8 +1609,7 @@ void IslandRenderer::Render(const RenderModel& m) {
     POINT dstPt{wr.left, wr.top};
     POINT srcPt{0, 0};
     SIZE sz{physW_, physH_};
-    BYTE winAlpha = static_cast<BYTE>(std::clamp(std::lround(255.0f * m.settings.stealthOpacity), 70L, 255L));
-    BLENDFUNCTION bf{AC_SRC_OVER, 0, winAlpha, AC_SRC_ALPHA};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(hwnd_, nullptr, &dstPt, &sz, memDc_, &srcPt, 0, &bf, ULW_ALPHA);
 }
 void IslandRenderer::DrawWaveGlass(const RenderModel& m, const D2D1_RECT_F& box)
@@ -1881,7 +1875,7 @@ void IslandRenderer::DrawStrip(const RenderModel& m, const D2D1_RECT_F& pill) {
     int h12 = st.wHour % 12;
     if (h12 == 0) h12 = 12;
     wchar_t buf[96];
-    swprintf_s(buf, L"%d:%02d %s  |  CPU %.0f%%  |  RAM %.0f%%  |  ↓%s",
+    swprintf_s(buf, L"%d:%02d %s  |  CPU %.0f%%  |  RAM %.0f%%  |  â†“%s",
                h12, st.wMinute, (st.wHour >= 12) ? L"PM" : L"AM",
                m.stats.cpuPercent, m.stats.ramPercent, FmtNet(m.stats.netDownKBps).c_str());
     DrawTextStr(buf, fmtMicro_, pill, pal.textSecondary);
@@ -1933,60 +1927,6 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
         AddHit(artR, HitAction::MediaPlayPause, 0);
     }
 
-    if (m.aiState.askFirst.active) {
-        D2D1_COLOR_F warnCol = D2D1::ColorF(0.98f, 0.72f, 0.28f, 1.0f);
-        brush_->SetColor(warnCol);
-        dc_->FillEllipse(D2D1::Ellipse({pill.left + 16, cy}, 4.0f, 4.0f), brush_.Get());
-        DrawTextStr(L"Ask: " + m.aiState.askFirst.title, fmtSmall_,
-                    {pill.left + 25, pill.top, pill.right - 98, pill.bottom}, pal.textPrimary);
-        D2D1_RECT_F yesB{pill.right - 92, cy - 10, pill.right - 50, cy + 10};
-        D2D1_RECT_F noB{pill.right - 46, cy - 10, pill.right - 10, cy + 10};
-        FillRoundRect(yesB, 8.0f, WithAlpha(D2D1::ColorF(0.24f, 0.88f, 0.58f, 1.0f), 0.35f));
-        DrawTextStr(L"Yes", fmtMicro_, yesB, pal.textPrimary);
-        AddHit(yesB, HitAction::AiAskFirstAccept, 0);
-        FillRoundRect(noB, 8.0f, pal.pillBtnBg);
-        DrawTextStr(L"No", fmtMicro_, noB, pal.textSecondary);
-        AddHit(noB, HitAction::AiAskFirstDecline, 0);
-        return;
-    }
-
-    if (m.aiState.phase == AssistantPhase::Listening || m.aiState.phase == AssistantPhase::Dictating) {
-        bool dict = (m.aiState.phase == AssistantPhase::Dictating);
-        D2D1_COLOR_F micCol = dict ? D2D1::ColorF(0.32f, 0.88f, 1.0f, 1.0f) : D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f);
-        DrawIconMic({pill.left + 14, cy - 7, pill.left + 28, cy + 7}, false, micCol);
-        DrawTextStr(dict ? L"Dictating..." : L"Listening...", fmtCenterBold_,
-                    {pill.left + 32, pill.top, pill.right - 66, pill.bottom}, pal.textPrimary);
-        float lv = std::clamp(m.aiState.voiceLevel, 0.08f, 1.0f);
-        for (int b = 0; b < 5; ++b) {
-            float bh = 4.0f + lv * (8.0f + 4.0f * std::sin(static_cast<float>(m.animTimeSec) * 14.0f + b));
-            float bx = pill.right - 56.0f + b * 7.0f;
-            FillRoundRect({bx, cy - bh * 0.5f, bx + 3.0f, cy + bh * 0.5f}, 1.5f, micCol);
-        }
-        return;
-    }
-
-    if (m.aiState.phase == AssistantPhase::Thinking || m.aiState.phase == AssistantPhase::HandsWorking) {
-        float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(m.animTimeSec) * 7.0f);
-        brush_->SetColor(WithAlpha(accent, pulse));
-        dc_->FillEllipse(D2D1::Ellipse({pill.left + 18, cy}, 4.5f, 4.5f), brush_.Get());
-        DrawTextStr(m.aiState.phase == AssistantPhase::HandsWorking ? L"Hands working..." : L"Thinking...",
-                    fmtCenterBold_, {pill.left + 28, pill.top, pill.right - 14, pill.bottom}, pal.textPrimary);
-        return;
-    }
-
-    if (m.morningBannerActive) {
-        DrawTextStr(L"Morning Brief ready", fmtSmall_, {pill.left + 16, pill.top, pill.right - 104, pill.bottom}, pal.textPrimary);
-        D2D1_RECT_F runB{pill.right - 98, cy - 10, pill.right - 52, cy + 10};
-        D2D1_RECT_F skipB{pill.right - 48, cy - 10, pill.right - 10, cy + 10};
-        FillRoundRect(runB, 8.0f, WithAlpha(accent, 0.35f));
-        DrawTextStr(L"Run", fmtMicro_, runB, pal.textPrimary);
-        AddHit(runB, HitAction::AiRunMorning, 0);
-        FillRoundRect(skipB, 8.0f, pal.pillBtnBg);
-        DrawTextStr(L"Skip", fmtMicro_, skipB, pal.textSecondary);
-        AddHit(skipB, HitAction::AiSkipMorning, 0);
-        return;
-    }
-
     if (m.dragHover > 0.05f) {
         DrawTextStr(L"Drop files onto Shelf", fmtCenterBold_, pill, accent);
         return;
@@ -2019,7 +1959,7 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
         DrawTextStr(msg, fmtSmall_, bodyR, WithAlpha(pal.textPrimary, na));
         AddHit(bodyR, HitAction::NotifActivate, 0);
         D2D1_RECT_F xR{pill.right - 26, pill.top + 4, pill.right - 8, pill.bottom - 4};
-        DrawTextStr(L"×", fmtCenterBold_, xR, WithAlpha(pal.textMuted, na));
+        DrawTextStr(L"Ã—", fmtCenterBold_, xR, WithAlpha(pal.textMuted, na));
         AddHit(xR, HitAction::NotifDismiss, 0);
         return;
     }
@@ -2065,15 +2005,6 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
         if (m.media.micActive || m.media.micMuted) {
             D2D1_COLOR_F mc = m.media.micMuted ? D2D1::ColorF(0.98f, 0.36f, 0.42f, 1.0f) : D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f);
             DrawIconMic({pill.left + 10, cy - 6, pill.left + 24, cy + 6}, m.media.micMuted, mc);
-        }
-        if (m.settings.stealthMode) {
-            brush_->SetColor(D2D1::ColorF(0.26f, 0.92f, 0.62f, 0.92f));
-            dc_->FillEllipse(D2D1::Ellipse({pill.left + 8.0f, pill.top + 7.0f}, 2.3f, 2.3f), brush_.Get());
-        }
-        if (m.aiState.copilot.active) {
-            float pulse = 0.55f + 0.45f * static_cast<float>(std::sin(m.animTimeSec * 5.0));
-            brush_->SetColor(D2D1::ColorF(0.98f, 0.32f, 0.40f, pulse));
-            dc_->FillEllipse(D2D1::Ellipse({pill.right - 8.0f, pill.top + 7.0f}, 2.6f, 2.6f), brush_.Get());
         }
 
         if (musicPlaying) {
@@ -2123,7 +2054,7 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
 
             wchar_t sysBuf[48];
             if (m.weather.ready) {
-                swprintf_s(sysBuf, L"%.0f° · CPU %.0f%%", m.weather.tempC, m.stats.cpuPercent);
+                swprintf_s(sysBuf, L"%.0fÂ° Â· CPU %.0f%%", m.weather.tempC, m.stats.cpuPercent);
             } else {
                 swprintf_s(sysBuf, L"CPU %.0f%%", m.stats.cpuPercent);
             }
@@ -2200,7 +2131,7 @@ void IslandRenderer::DrawExpanded(const RenderModel& m, const D2D1_RECT_F& panel
     float pad = 16.0f;
     float topPad = m.settings.dockedNotch ? 10.0f : 12.0f;
 
-    static const wchar_t* kTabs[] = {L"Now", L"Media", L"Sys", L"Shelf", L"Clip", L"Timer", L"Notes", L"AI"};
+    static const wchar_t* kTabs[] = {L"Now", L"Media", L"Sys", L"Shelf", L"Clip", L"Timer", L"Notes"};
     D2D1_RECT_F tabTrack{panel.left + pad, panel.top + topPad, panel.right - pad - 32.0f, panel.top + topPad + 28.0f};
     FillRoundRect(tabTrack, 14.0f, pal.tabTrackBg);
     StrokeRoundRect(tabTrack, 14.0f, pal.cardBorder, 1.0f);
@@ -2262,7 +2193,6 @@ void IslandRenderer::DrawExpanded(const RenderModel& m, const D2D1_RECT_F& panel
         case IslandTab::Clipboard: DrawClipboardTab(m, body); break;
         case IslandTab::Timers: DrawTimersTab(m, body); break;
         case IslandTab::Notes: DrawNotesTab(m, body); break;
-        case IslandTab::AI: DrawAiTab(m, body); break;
         default: break;
     }
 
@@ -2303,11 +2233,11 @@ void IslandRenderer::DrawNowTab(const RenderModel& m, const D2D1_RECT_F& body) {
     if (m.weather.ready) {
         wchar_t wStr[96];
         if (m.weather.aqi >= 0) {
-            swprintf_s(wStr, L"%.0f°C %s  ·  AQI %d%s%s", m.weather.tempC, m.weather.condition.c_str(),
-                       m.weather.aqi, m.weather.city.empty() ? L"" : L" · ", m.weather.city.c_str());
+            swprintf_s(wStr, L"%.0fÂ°C %s  Â·  AQI %d%s%s", m.weather.tempC, m.weather.condition.c_str(),
+                       m.weather.aqi, m.weather.city.empty() ? L"" : L" Â· ", m.weather.city.c_str());
         } else {
-            swprintf_s(wStr, L"%.0f°C %s%s%s", m.weather.tempC, m.weather.condition.c_str(),
-                       m.weather.city.empty() ? L"" : L" · ", m.weather.city.c_str());
+            swprintf_s(wStr, L"%.0fÂ°C %s%s%s", m.weather.tempC, m.weather.condition.c_str(),
+                       m.weather.city.empty() ? L"" : L" Â· ", m.weather.city.c_str());
         }
         D2D1_COLOR_F wCol = (m.weather.aqi > 100) ? D2D1::ColorF(0.98f, 0.50f, 0.35f, 1.0f)
                           : (m.weather.aqi >= 0 && m.weather.aqi <= 50 ? D2D1::ColorF(0.32f, 0.90f, 0.62f, 1.0f) : pal.textPrimary);
@@ -2378,7 +2308,7 @@ void IslandRenderer::DrawNowTab(const RenderModel& m, const D2D1_RECT_F& body) {
     wchar_t cVal[32], rVal[32], nVal[32], bVal[32];
     swprintf_s(cVal, L"%.0f%% CPU", m.stats.cpuPercent);
     swprintf_s(rVal, L"%.1f / %.0f GB", m.stats.ramUsedGb, m.stats.ramTotalGb);
-    swprintf_s(nVal, L"↓ %s", FmtNet(m.stats.netDownKBps).c_str());
+    swprintf_s(nVal, L"â†“ %s", FmtNet(m.stats.netDownKBps).c_str());
     if (!m.stats.btBatteries.empty())
         swprintf_s(bVal, L"BT %d%%", m.stats.btBatteries[0].percent);
     else if (m.stats.batteryPercent >= 0)
@@ -2672,7 +2602,7 @@ void IslandRenderer::DrawSystemTab(const RenderModel& m, const D2D1_RECT_F& body
     D2D1_RECT_F netCard{cpuCard.right + 12, area.top, area.right, area.top + 82};
     DrawGlassCard(netCard, 14.0f, pal);
     wchar_t netLbl[64];
-    swprintf_s(netLbl, L"↓ %s   ↑ %s", FmtNet(m.stats.netDownKBps).c_str(), FmtNet(m.stats.netUpKBps).c_str());
+    swprintf_s(netLbl, L"â†“ %s   â†‘ %s", FmtNet(m.stats.netDownKBps).c_str(), FmtNet(m.stats.netUpKBps).c_str());
     DrawTextStr(netLbl, fmtSmall_, {netCard.left + 12, netCard.top + 4, netCard.right - 12, netCard.top + 22}, pal.textPrimary);
     DrawSparkline({netCard.left + 10, netCard.top + 24, netCard.right - 10, netCard.bottom - 6},
                   m.stats.netHistory, D2D1::ColorF(0.24f, 0.86f, 0.62f, 1.0f), pal);
@@ -2705,7 +2635,7 @@ void IslandRenderer::DrawSystemTab(const RenderModel& m, const D2D1_RECT_F& body
     } else {
         for (size_t i = 0; i < std::min<size_t>(m.stats.btBatteries.size(), 2); i++) {
             wchar_t btxt[128];
-            swprintf_s(btxt, L"BT: %s — %d%%", m.stats.btBatteries[i].name.c_str(), m.stats.btBatteries[i].percent);
+            swprintf_s(btxt, L"BT: %s â€” %d%%", m.stats.btBatteries[i].name.c_str(), m.stats.btBatteries[i].percent);
             DrawTextStr(btxt, fmtSmall_, {btCard.left + 14, btCard.top + 32.0f + i * 22.0f, btCard.right - 12, btCard.top + 54.0f + i * 22.0f},
                         D2D1::ColorF(0.24f, 0.86f, 0.62f, 1.0f));
         }
@@ -2775,7 +2705,7 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
     if (visibleIdx.empty()) {
         DrawTextStr(m.shelf.empty()
                         ? (m.phoneShareActive ? L"Scan QR on phone Wi-Fi to send files or text"
-                                              : L"Shelf is empty — drop files or screenshots here")
+                                              : L"Shelf is empty â€” drop files or screenshots here")
                         : (m.settings.shelfFilterType == 1 ? L"No images in Shelf" : L"No files in Shelf"),
                     fmtCenter_, listArea, pal.textMuted);
         return;
@@ -2787,7 +2717,7 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
         D2D1_RECT_F row{listArea.left, y, listArea.right, y + 32.0f};
         DrawGlassCard(row, 10.0f, pal, IsHovered(row, m.mousePos));
         bool isImg = m.shelf[i].isImage;
-        float btnSpan = isImg ? 218.0f : 182.0f;
+        float btnSpan = isImg ? 218.0f : 132.0f;
         AddHit({row.left, row.top, row.right - btnSpan, row.bottom}, HitAction::ShelfStartDrag, static_cast<int>(i));
 
         D2D1_RECT_F thumbR{row.left + 6, row.top + 4, row.left + 30, row.bottom - 4};
@@ -2807,13 +2737,8 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
             bool isPng = (m.shelf[i].name.size() >= 4 && _wcsicmp(m.shelf[i].name.c_str() + m.shelf[i].name.size() - 4, L".png") == 0);
             D2D1_RECT_F convR{row.right - 174, row.top + 4, row.right - 129, row.bottom - 4};
             FillRoundRect(convR, 7.0f, pal.pillBtnBg);
-            DrawTextStr(isPng ? L"→JPG" : L"→PNG", fmtMicro_, convR, pal.textSecondary);
+            DrawTextStr(isPng ? L"â†’JPG" : L"â†’PNG", fmtMicro_, convR, pal.textSecondary);
             AddHit(convR, HitAction::ShelfConvert, static_cast<int>(i));
-        } else {
-            D2D1_RECT_F ingR{row.right - 178, row.top + 4, row.right - 130, row.bottom - 4};
-            FillRoundRect(ingR, 7.0f, WithAlpha(accent, 0.20f));
-            DrawTextStr(L"Vault+", fmtMicro_, ingR, pal.textPrimary);
-            AddHit(ingR, HitAction::ShelfIngestVault, static_cast<int>(i));
         }
 
         D2D1_RECT_F openR{row.right - 126, row.top + 4, row.right - 76, row.bottom - 4};
@@ -2828,7 +2753,7 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
         AddHit(copyR, HitAction::ShelfCopyPath, static_cast<int>(i));
 
         FillRoundRect(delR, 7.0f, pal.pillBtnBg);
-        DrawTextStr(L"×", fmtCenterBold_, delR, pal.textMuted);
+        DrawTextStr(L"Ã—", fmtCenterBold_, delR, pal.textMuted);
         AddHit(delR, HitAction::ShelfRemove, static_cast<int>(i));
     }
 }
@@ -2971,14 +2896,14 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
         D2D1_RECT_F chk{left.left + 10, y + 4, left.left + 28, y + 22};
         FillRoundRect(chk, 5.5f, m.todos[i].done ? accent : pal.pillBtnBg);
         StrokeRoundRect(chk, 5.5f, m.todos[i].done ? accent : pal.cardBorder, 0.9f);
-        if (m.todos[i].done) DrawTextStr(L"✓", fmtCenterBold_, chk, pal.isLight ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0, 0, 0, 1));
+        if (m.todos[i].done) DrawTextStr(L"âœ“", fmtCenterBold_, chk, pal.isLight ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0, 0, 0, 1));
         AddHit(chk, HitAction::ToggleTodo, static_cast<int>(i));
 
         DrawTextStr(m.todos[i].text, fmtSmall_, {left.left + 34, y, left.right - 30, y + 26},
                     m.todos[i].done ? pal.textMuted : pal.textPrimary);
 
         D2D1_RECT_F del{left.right - 26, y + 3, left.right - 8, y + 23};
-        DrawTextStr(L"×", fmtCenter_, del, pal.textMuted);
+        DrawTextStr(L"Ã—", fmtCenter_, del, pal.textMuted);
         AddHit(del, HitAction::DeleteTodo, static_cast<int>(i));
     }
 
@@ -2998,7 +2923,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
                 (m.editMode == 2) ? pal.textPrimary : pal.textSecondary);
     AddHit(noteBox, HitAction::EditNoteStart, 0);
 
-    // Bottom Settings strip with hover hint — 2 compact rows fitting all controls
+    // Bottom Settings strip with hover hint â€” 2 compact rows fitting all controls
     const wchar_t* hoverHint = nullptr;
     float gap = 3.0f;
     float btnW = 54.0f;
@@ -3013,6 +2938,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
         bool on;
         HitAction act;
         const wchar_t* hint;
+        int payload = 0;
     };
     static const wchar_t* kThemes[] = {L"Liquid", L"Black", L"Candy", L"Light", L"Graphite", L"Cyber", L"Miniml", L"Pastel", L"Neon", L"Mono", L"Nature"};
     static const wchar_t* kFsModes[] = {L"FS: Hide", L"FS: Strip", L"FS: On"};
@@ -3049,8 +2975,11 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
     sets.push_back({m.settings.volumeSliderInPill ? L"VolPill" : L"NoVolP", m.settings.volumeSliderInPill, HitAction::SettingVolumeSliderPill, L"Pill volume control"});
     sets.push_back({m.settings.enableAcrylic ? L"Acrylic" : L"Opaque", m.settings.enableAcrylic, HitAction::SettingAcrylic, L"Glass translucency"});
     sets.push_back({m.settings.showDesktopIcons ? L"DeskIcn" : L"HideIcn", m.settings.showDesktopIcons, HitAction::SettingDesktopIcons, L"Show/hide desktop icons"});
-    sets.push_back({m.settings.stealthMode ? L"StealthOn" : L"Stealth", m.settings.stealthMode, HitAction::SettingStealth, L"Hide overlay from Zoom/Teams/OBS (Alt+Shift+S)"});
+    sets.push_back({m.userThemeEnabled ? L"ThemeOn" : L"theme.json", m.userThemeEnabled, HitAction::OpenUserTheme, L"Edit user theme.json"});
     sets.push_back({m.settings.launchAtLogin ? L"Autostart" : L"Manual", m.settings.launchAtLogin, HitAction::SettingAutostart, L"Launch at Windows login"});
+    for (size_t pi = 0; pi < std::min<size_t>(m.userPlugins.size(), 2); ++pi) {
+        sets.push_back({m.userPlugins[pi].title.c_str(), false, HitAction::RunUserPlugin, L"Run custom plugin", static_cast<int>(pi)});
+    }
 
     int idx = 0;
     for (const auto& s : sets) {
@@ -3065,7 +2994,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
         FillRoundRect(sr, 7.0f, s.on ? WithAlpha(accent, hov ? 0.36f : 0.24f) : (hov ? pal.pillBtnHover : pal.pillBtnBg));
         StrokeRoundRect(sr, 7.0f, hov ? WithAlpha(accent, 0.85f) : (s.on ? WithAlpha(accent, 0.55f) : pal.cardBorder), hov ? 1.2f : 0.9f);
         DrawTextStr(s.lbl, fmtMicro_, sr, pal.textPrimary);
-        AddHit(sr, s.act, 0);
+        AddHit(sr, s.act, s.payload);
         idx++;
     }
 
@@ -3125,404 +3054,3 @@ void IslandRenderer::UpdatePressFeedback(float dt) {
 }
 
 
-void IslandRenderer::DrawAiTab(const RenderModel& m, const D2D1_RECT_F& body) {
-    const ThemePalette& pal = smoothPal_;
-    D2D1_COLOR_F accent = smoothAccent_;
-    bool blink = (static_cast<int>(m.animTimeSec * 2.0) % 2) == 0;
-
-    // Top sub-tab strip + live provider/phase indicator
-    static const wchar_t* kSub[] = {L"Ask", L"Copilot", L"Vault", L"Routines", L"Setup"};
-    float prvW = 122.0f;
-    float subGap = 4.0f;
-    float subW = std::max(56.0f, ((body.right - body.left) - prvW - 8.0f - 4.0f * subGap) / 5.0f);
-    for (int i = 0; i < 5; ++i) {
-        D2D1_RECT_F sr{body.left + i * (subW + subGap), body.top, body.left + i * (subW + subGap) + subW, body.top + 24.0f};
-        bool act = (m.aiSubTab == i);
-        bool hov = IsHovered(sr, m.mousePos);
-        bool copLive = (i == 1 && m.aiState.copilot.active);
-        FillRoundRect(sr, 9.0f, copLive ? WithAlpha(D2D1::ColorF(0.96f, 0.30f, 0.38f, 1.0f), act ? 0.36f : 0.22f)
-                                        : (act ? WithAlpha(accent, 0.30f) : (hov ? pal.pillBtnHover : pal.pillBtnBg)));
-        StrokeRoundRect(sr, 9.0f, copLive ? D2D1::ColorF(0.98f, 0.38f, 0.44f, 0.9f)
-                                          : (act ? WithAlpha(accent, 0.72f) : pal.cardBorder), act ? 1.1f : 0.8f);
-        DrawTextStr(kSub[i], act ? fmtCenterBold_ : fmtMicro_, sr, act ? pal.textPrimary : pal.textSecondary);
-        AddHit(sr, HitAction::AiSubTab, i);
-    }
-
-    static const wchar_t* kPrv[] = {L"Gemini", L"OpenAI", L"Claude", L"Ollama", L"Groq"};
-    int pIdx = std::clamp(static_cast<int>(m.aiState.provider), 0, 4);
-    D2D1_RECT_F prvPill{body.right - prvW, body.top, body.right, body.top + 24.0f};
-    FillRoundRect(prvPill, 9.0f, pal.pillBtnBg);
-    StrokeRoundRect(prvPill, 9.0f, m.aiState.hasKey ? WithAlpha(accent, 0.45f) : pal.cardBorder, 0.8f);
-    std::wstring statusStr = std::wstring(kPrv[pIdx]) + (m.aiState.hasKey ? L" · Ready" : L" · No Key");
-    DrawTextStr(statusStr, fmtMicro_, prvPill, m.aiState.hasKey ? pal.textPrimary : pal.textMuted);
-    AddHit(prvPill, HitAction::AiCycleProvider, 0);
-
-    D2D1_RECT_F subBody{body.left, body.top + 30.0f, body.right, body.bottom};
-
-    if (m.aiSubTab == 0) {
-        // --- SUBTAB 0: ASK BAR, VOICE, DICTATE, POINT LASSO, RED PEN, OCR & ASK FIRST ---
-        D2D1_RECT_F inp{subBody.left, subBody.top, subBody.right - 76.0f, subBody.top + 30.0f};
-        FillRoundRect(inp, 10.0f, pal.tabTrackBg);
-        StrokeRoundRect(inp, 10.0f, (m.editMode == 3) ? accent : pal.cardBorder, (m.editMode == 3) ? 1.3f : 0.9f);
-        std::wstring inpTxt = (m.editMode == 3)
-            ? (m.editBuffer.empty() ? (blink ? L"Type command or question & Enter|" : L"Type command or question & Enter")
-                                    : (m.editBuffer + (blink ? L"|" : L"")))
-            : L"Click to ask anything or run a command (e.g. open downloads)...";
-        DrawTextStr(inpTxt, fmtSmall_, {inp.left + 10, inp.top, inp.right - 10, inp.bottom},
-                    (m.editMode == 3 && !m.editBuffer.empty()) ? pal.textPrimary : pal.textMuted);
-        AddHit(inp, HitAction::AiStartEdit, 0);
-
-        bool listening = (m.aiState.phase == AssistantPhase::Listening);
-        D2D1_RECT_F micBtn{subBody.right - 70.0f, subBody.top, subBody.right, subBody.top + 30.0f};
-        FillRoundRect(micBtn, 10.0f, listening ? WithAlpha(D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f), 0.36f) : WithAlpha(accent, 0.24f));
-        StrokeRoundRect(micBtn, 10.0f, listening ? D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f) : accent, 1.0f);
-        DrawTextStr(listening ? L"Send Mic" : L"Mic · V", fmtMicro_, micBtn, pal.textPrimary);
-        AddHit(micBtn, HitAction::AiToggleVoice, 0);
-
-        // Quick Action row
-        struct ActBtn { const wchar_t* lbl; HitAction act; bool hi; };
-        bool dictating = (m.aiState.phase == AssistantPhase::Dictating);
-        ActBtn acts[] = {
-            {dictating ? L"Stop Dict" : L"Dictate · D", HitAction::AiToggleDictate, dictating},
-            {L"Point · P", HitAction::AiPointAsk, false},
-            {L"Red Pen · K", HitAction::AiRedPen, false},
-            {L"OCR · O", HitAction::AiOcrSnip, false},
-            {L"Keep Guide", HitAction::AiKeepGuide, false},
-            {L"Save Route", HitAction::AiSaveRoutine, false},
-            {L"Clear Scr", HitAction::AiClearOverlay, false}
-        };
-        float aw = (subBody.right - subBody.left - 6 * 5.0f) / 7.0f;
-        float ay = subBody.top + 36.0f;
-        for (int i = 0; i < 7; ++i) {
-            D2D1_RECT_F br{subBody.left + i * (aw + 5.0f), ay, subBody.left + i * (aw + 5.0f) + aw, ay + 24.0f};
-            bool hov = IsHovered(br, m.mousePos);
-            FillRoundRect(br, 8.0f, acts[i].hi ? WithAlpha(accent, 0.34f) : (hov ? pal.pillBtnHover : pal.pillBtnBg));
-            StrokeRoundRect(br, 8.0f, acts[i].hi ? accent : pal.cardBorder, 0.8f);
-            DrawTextStr(acts[i].lbl, fmtMicro_, br, pal.textPrimary);
-            AddHit(br, acts[i].act, 0);
-        }
-
-        // Response / Ask First card
-        D2D1_RECT_F card{subBody.left, ay + 30.0f, subBody.right, subBody.bottom};
-        DrawGlassCard(card, 14.0f, pal);
-        if (m.aiState.askFirst.active) {
-            D2D1_COLOR_F warn = D2D1::ColorF(0.98f, 0.72f, 0.28f, 1.0f);
-            DrawTextStr(L"ASK FIRST · " + m.aiState.askFirst.title, fmtTitle_,
-                        {card.left + 14, card.top + 10, card.right - 14, card.top + 32}, warn);
-            DrawTextStr(m.aiState.askFirst.reason, fmtBody_,
-                        {card.left + 14, card.top + 36, card.right - 14, card.bottom - 44}, pal.textPrimary);
-            D2D1_RECT_F yB{card.left + 14, card.bottom - 38, card.left + 130, card.bottom - 10};
-            D2D1_RECT_F nB{card.left + 140, card.bottom - 38, card.left + 246, card.bottom - 10};
-            FillRoundRect(yB, 9.0f, WithAlpha(D2D1::ColorF(0.24f, 0.88f, 0.58f, 1.0f), 0.35f));
-            DrawTextStr(L"Yes, do it", fmtCenterBold_, yB, pal.textPrimary);
-            AddHit(yB, HitAction::AiAskFirstAccept, 0);
-            FillRoundRect(nB, 9.0f, pal.pillBtnBg);
-            DrawTextStr(L"Not now", fmtCenter_, nB, pal.textSecondary);
-            AddHit(nB, HitAction::AiAskFirstDecline, 0);
-        } else {
-            std::wstring hdr = m.aiState.lastPrompt.empty() ? L"READY · 0ms LOCAL REFLEXES + BYO AI" : (L"ASKED: " + m.aiState.lastPrompt);
-            DrawTextStr(hdr, fmtMicro_, {card.left + 14, card.top + 8, card.right - 14, card.top + 24}, accent);
-            std::wstring rep = m.aiState.lastReply.empty()
-                ? L"Try: \"open downloads\", \"snap left\", \"timer 25 min\", or Copilot Live for calls."
-                : m.aiState.lastReply;
-            DrawTextStr(rep, fmtSmall_, {card.left + 14, card.top + 26, card.right - 14, card.bottom - 8}, pal.textPrimary);
-        }
-        return;
-    }
-
-    if (m.aiSubTab == 1) {
-        // --- SUBTAB 1: CHEATING-DADDY STEALTH MEETING COPILOT ---
-        static const wchar_t* kProfiles[] = {L"Interview", L"Coding", L"SysDesign", L"Sales", L"Meeting", L"Custom"};
-        int cpIdx = std::clamp(m.aiState.copilot.profile, 0, 5);
-        struct CopBtn { std::wstring lbl; float w; HitAction act; bool hi; bool alert; };
-        CopBtn btns[] = {
-            {m.aiState.copilot.active ? L"Stop Live" : L"Start Live", 1.15f, HitAction::AiCopilotToggle, m.aiState.copilot.active, m.aiState.copilot.active},
-            {kProfiles[cpIdx], 1.10f, HitAction::AiCopilotProfile, false, false},
-            {m.aiState.copilot.includeMic ? L"Mic: ON" : L"Mic: OFF", 0.90f, HitAction::AiCopilotMic, m.aiState.copilot.includeMic, false},
-            {m.aiState.copilot.autoAnswer ? L"Auto: ON" : L"Auto: OFF", 0.95f, HitAction::AiCopilotAuto, m.aiState.copilot.autoAnswer, false},
-            {L"Ask Screen·A", 1.25f, HitAction::AiCopilotScreenAsk, m.aiState.copilot.streaming, false},
-            {m.settings.stealthMode ? L"StealthOn" : L"Stealth", 0.95f, HitAction::SettingStealth, m.settings.stealthMode, false},
-            {m.settings.clickThrough ? L"ClkOn" : L"ClkThru", 0.85f, HitAction::SettingClickThrough, m.settings.clickThrough, false},
-            {L"Context", 0.85f, HitAction::AiCopilotContext, false, false}
-        };
-        float gap = 4.0f;
-        float totW = 0.0f;
-        for (const auto& b : btns) totW += b.w;
-        float availW = (subBody.right - subBody.left) - 7.0f * gap;
-        float cx = subBody.left;
-        for (const auto& b : btns) {
-            float bw = availW * (b.w / totW);
-            D2D1_RECT_F br{cx, subBody.top, cx + bw, subBody.top + 24.0f};
-            bool hov = IsHovered(br, m.mousePos);
-            D2D1_COLOR_F bg = b.alert ? WithAlpha(D2D1::ColorF(0.96f, 0.30f, 0.38f, 1.0f), 0.34f)
-                            : (b.hi ? WithAlpha(accent, 0.30f) : (hov ? pal.pillBtnHover : pal.pillBtnBg));
-            D2D1_COLOR_F bd = b.alert ? D2D1::ColorF(0.98f, 0.36f, 0.44f, 0.95f)
-                            : (b.hi ? accent : pal.cardBorder);
-            FillRoundRect(br, 7.0f, bg);
-            StrokeRoundRect(br, 7.0f, bd, b.hi ? 1.1f : 0.8f);
-            DrawTextStr(b.lbl, fmtMicro_, br, pal.textPrimary);
-            AddHit(br, b.act, 0);
-            cx += bw + gap;
-        }
-
-        // Live status + transcript strip
-        D2D1_RECT_F trBar{subBody.left, subBody.top + 28.0f, subBody.right, subBody.top + 50.0f};
-        FillRoundRect(trBar, 8.0f, pal.tabTrackBg);
-        StrokeRoundRect(trBar, 8.0f, pal.cardBorder, 0.8f);
-        D2D1_COLOR_F dotCol = m.aiState.copilot.streaming ? D2D1::ColorF(0.98f, 0.72f, 0.24f, 1.0f)
-                            : (m.aiState.copilot.active ? D2D1::ColorF(0.28f, 0.92f, 0.60f, 1.0f) : pal.textMuted);
-        brush_->SetColor(dotCol);
-        dc_->FillEllipse(D2D1::Ellipse({trBar.left + 12.0f, (trBar.top + trBar.bottom) * 0.5f}, 3.5f, 3.5f), brush_.Get());
-        std::wstring trLine = m.aiState.copilot.liveTranscript.empty()
-            ? m.aiState.copilot.statusText
-            : (m.aiState.copilot.statusText + L" · \"" + m.aiState.copilot.liveTranscript + L"\"");
-        DrawTextStr(trLine, fmtMicro_, {trBar.left + 22.0f, trBar.top, trBar.right - 10.0f, trBar.bottom}, pal.textSecondary);
-
-        // Teleprompter live streamed answer box
-        D2D1_RECT_F card{subBody.left, subBody.top + 54.0f, subBody.right, subBody.bottom};
-        DrawGlassCard(card, 12.0f, pal);
-        DrawTextStr(m.aiState.copilot.streaming ? L"STREAMING ANSWER..." : L"LIVE TELEPROMPTER", fmtMicro_,
-                    {card.left + 12.0f, card.top + 6.0f, card.right - 120.0f, card.top + 22.0f}, accent);
-
-        D2D1_RECT_F upR{card.right - 112.0f, card.top + 5.0f, card.right - 84.0f, card.top + 23.0f};
-        D2D1_RECT_F dnR{card.right - 80.0f, card.top + 5.0f, card.right - 52.0f, card.top + 23.0f};
-        D2D1_RECT_F cpR{card.right - 48.0f, card.top + 5.0f, card.right - 10.0f, card.top + 23.0f};
-        FillRoundRect(upR, 6.0f, pal.pillBtnBg); DrawTextStr(L"▲", fmtMicro_, upR, pal.textSecondary); AddHit(upR, HitAction::AiCopilotScroll, -1);
-        FillRoundRect(dnR, 6.0f, pal.pillBtnBg); DrawTextStr(L"▼", fmtMicro_, dnR, pal.textSecondary); AddHit(dnR, HitAction::AiCopilotScroll, 1);
-        FillRoundRect(cpR, 6.0f, WithAlpha(accent, 0.24f)); DrawTextStr(L"Copy", fmtMicro_, cpR, pal.textPrimary); AddHit(cpR, HitAction::AiCopilotCopy, 0);
-
-        D2D1_RECT_F txtClip{card.left + 12.0f, card.top + 24.0f, card.right - 12.0f, card.bottom - 8.0f};
-        std::wstring ans = m.aiState.copilot.liveAnswer.empty()
-            ? L"Stealth Capture-Hide: Alt+Shift+S · Click-Through: Alt+Shift+C · Screen Analyze: Alt+Shift+A\nClick 'Start Live' to continuously capture Zoom/Teams/Meet system audio (WASAPI loopback) and stream talking points here."
-            : m.aiState.copilot.liveAnswer;
-        dc_->PushAxisAlignedClip(txtClip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        float scrollY = std::max(0.0f, m.aiState.copilot.answerScroll);
-        D2D1_RECT_F drawArea{txtClip.left, txtClip.top - scrollY, txtClip.right, txtClip.top - scrollY + 2400.0f};
-        DrawTextStr(ans, fmtSmall_, drawArea, m.aiState.copilot.liveAnswer.empty() ? pal.textMuted : pal.textPrimary);
-        dc_->PopAxisAlignedClip();
-        return;
-    }
-
-    if (m.aiSubTab == 2) {
-        // --- SUBTAB 1: CONSTELLATION MAP + LOCAL FOLDERS + DEADLINES + WEB WATCHES ---
-        D2D1_RECT_F mapBox{subBody.left, subBody.top, subBody.left + 260.0f, subBody.bottom};
-        DrawGlassCard(mapBox, 14.0f, pal);
-        DrawTextStr(L"Constellation Vault Map", fmtMicro_, {mapBox.left + 12, mapBox.top + 6, mapBox.right - 12, mapBox.top + 22}, accent);
-
-        D2D1_RECT_F graph{mapBox.left + 10, mapBox.top + 24, mapBox.right - 10, mapBox.bottom - 8};
-        float gw = graph.right - graph.left;
-        float gh = graph.bottom - graph.top;
-        // Draw constellation edges first
-        for (const auto& nd : m.constellation) {
-            if (nd.parentIdx >= 0 && nd.parentIdx < static_cast<int>(m.constellation.size())) {
-                const auto& par = m.constellation[nd.parentIdx];
-                D2D1_COLOR_F ec = nd.lit ? WithAlpha(accent, 0.72f) : WithAlpha(pal.textMuted, 0.24f);
-                brush_->SetColor(ec);
-                dc_->DrawLine(D2D1::Point2F(graph.left + par.x * gw, graph.top + par.y * gh),
-                              D2D1::Point2F(graph.left + nd.x * gw, graph.top + nd.y * gh),
-                              brush_.Get(), nd.lit ? 1.5f : 0.8f);
-            }
-        }
-        // Draw constellation stars
-        for (const auto& nd : m.constellation) {
-            float nx = graph.left + nd.x * gw;
-            float ny = graph.top + nd.y * gh;
-            float rad = (nd.kind == 0) ? 4.5f : 3.2f;
-            D2D1_COLOR_F nc = nd.lit ? D2D1::ColorF(0.98f, 0.82f, 0.36f, 1.0f)
-                                     : (nd.kind == 2 ? D2D1::ColorF(0.98f, 0.45f, 0.45f, 0.9f) : accent);
-            if (nd.lit) {
-                brush_->SetColor(WithAlpha(nc, 0.28f));
-                dc_->FillEllipse(D2D1::Ellipse({nx, ny}, rad + 4.5f, rad + 4.5f), brush_.Get());
-            }
-            brush_->SetColor(nc);
-            dc_->FillEllipse(D2D1::Ellipse({nx, ny}, rad, rad), brush_.Get());
-            DrawTextStr(nd.label, fmtMicro_, {nx - 34, ny + 4, nx + 34, ny + 18}, nd.lit ? pal.textPrimary : pal.textMuted);
-        }
-
-        // Right column: Folders + Deadlines + Page Watches
-        D2D1_RECT_F right{mapBox.right + 10.0f, subBody.top, subBody.right, subBody.bottom};
-        DrawGlassCard(right, 14.0f, pal);
-        D2D1_RECT_F addF{right.left + 10, right.top + 8, right.left + 86, right.top + 28};
-        D2D1_RECT_F addW{right.left + 94, right.top + 8, right.left + 190, right.top + 28};
-        D2D1_RECT_F pollW{right.right - 84, right.top + 8, right.right - 10, right.top + 28};
-        FillRoundRect(addF, 7.0f, WithAlpha(accent, 0.24f)); DrawTextStr(L"+ Folder", fmtMicro_, addF, pal.textPrimary); AddHit(addF, HitAction::AiAddFolder, 0);
-        FillRoundRect(addW, 7.0f, pal.pillBtnBg); DrawTextStr(L"+ Watch URL", fmtMicro_, addW, pal.textPrimary); AddHit(addW, HitAction::AiAddWatchFromClip, 0);
-        FillRoundRect(pollW, 7.0f, pal.pillBtnBg); DrawTextStr(L"Check Now", fmtMicro_, pollW, pal.textSecondary); AddHit(pollW, HitAction::AiPollWatches, 0);
-
-        float y = right.top + 34.0f;
-        for (size_t i = 0; i < std::min<size_t>(m.vaultFolders.size(), 2); ++i) {
-            D2D1_RECT_F r{right.left + 10, y, right.right - 10, y + 20};
-            FillRoundRect(r, 6.0f, m.vaultFolders[i].enabled ? WithAlpha(accent, 0.14f) : pal.pillBtnBg);
-            DrawTextStr(L"Folder: " + m.vaultFolders[i].label + L" (" + std::to_wstring(m.vaultFolders[i].fileCount) + L")",
-                        fmtMicro_, {r.left + 8, r.top, r.right - 46, r.bottom}, pal.textPrimary);
-            AddHit({r.left, r.top, r.right - 24, r.bottom}, HitAction::AiToggleFolder, static_cast<int>(i));
-            D2D1_RECT_F del{r.right - 22, r.top, r.right, r.bottom};
-            DrawTextStr(L"×", fmtCenter_, del, pal.textMuted);
-            AddHit(del, HitAction::AiRemoveFolder, static_cast<int>(i));
-            y += 23.0f;
-        }
-        for (size_t i = 0; i < std::min<size_t>(m.watches.size(), 2); ++i) {
-            D2D1_RECT_F r{right.left + 10, y, right.right - 10, y + 20};
-            FillRoundRect(r, 6.0f, m.watches[i].changed ? WithAlpha(D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f), 0.25f) : pal.pillBtnBg);
-            std::wstring wl = (m.watches[i].changed ? L"[UPDATED] " : L"Watch: ") + m.watches[i].label;
-            DrawTextStr(wl, fmtMicro_, {r.left + 8, r.top, r.right - 26, r.bottom}, pal.textPrimary);
-            AddHit({r.left, r.top, r.right - 24, r.bottom}, HitAction::AiClearWatchFlag, static_cast<int>(i));
-            D2D1_RECT_F del{r.right - 22, r.top, r.right, r.bottom};
-            DrawTextStr(L"×", fmtCenter_, del, pal.textMuted);
-            AddHit(del, HitAction::AiRemoveWatch, static_cast<int>(i));
-            y += 23.0f;
-        }
-        for (size_t i = 0; i < m.vaultDeadlines.size() && y + 20.0f <= right.bottom - 4.0f; ++i) {
-            const auto& d = m.vaultDeadlines[i];
-            D2D1_RECT_F r{right.left + 10, y, right.right - 10, y + 20};
-            FillRoundRect(r, 6.0f, d.isCrunch ? WithAlpha(D2D1::ColorF(0.98f, 0.45f, 0.35f, 1.0f), 0.20f) : pal.tabTrackBg);
-            std::wstring dl = (d.done ? L"[✓] " : L"[ ] ") + d.dateIso + L" · " + d.course + L": " + d.title;
-            DrawTextStr(dl, fmtMicro_, {r.left + 6, r.top, r.right - 6, r.bottom}, d.done ? pal.textMuted : pal.textPrimary);
-            AddHit(r, HitAction::AiToggleDeadline, static_cast<int>(i));
-            y += 23.0f;
-        }
-        return;
-    }
-
-    if (m.aiSubTab == 3) {
-        // --- SUBTAB 3: ROUTINES, MORNING ROUTINE, FADING GUIDES & SPEAKING COACH ---
-        D2D1_RECT_F left{subBody.left, subBody.top, subBody.left + 278.0f, subBody.bottom};
-        DrawGlassCard(left, 14.0f, pal);
-        DrawTextStr(L"Morning & Routines", fmtMicro_, {left.left + 10, left.top + 6, left.right - 124, left.top + 24}, accent);
-
-        static const wchar_t* kMModes[] = {L"Auto 5s", L"Ask 1st", L"Manual"};
-        D2D1_RECT_F mRun{left.right - 120, left.top + 6, left.right - 64, left.top + 26};
-        D2D1_RECT_F mMode{left.right - 60, left.top + 6, left.right - 8, left.top + 26};
-        FillRoundRect(mRun, 7.0f, WithAlpha(accent, 0.24f)); DrawTextStr(L"Morning", fmtMicro_, mRun, pal.textPrimary); AddHit(mRun, HitAction::AiRunMorning, 0);
-        FillRoundRect(mMode, 7.0f, pal.pillBtnBg); DrawTextStr(kMModes[std::clamp(m.morning.mode, 0, 2)], fmtMicro_, mMode, pal.textSecondary); AddHit(mMode, HitAction::AiCycleMorningMode, 0);
-
-        float y = left.top + 34.0f;
-        for (size_t i = 0; i < std::min<size_t>(m.routines.size(), 3); ++i) {
-            D2D1_RECT_F rr{left.left + 10, y, left.right - 10, y + 26};
-            FillRoundRect(rr, 8.0f, pal.pillBtnBg);
-            DrawTextStr(m.routines[i].name, fmtSmall_, {rr.left + 10, rr.top, rr.right - 74, rr.bottom}, pal.textPrimary);
-            D2D1_RECT_F runR{rr.right - 70, rr.top + 3, rr.right - 26, rr.bottom - 3};
-            D2D1_RECT_F delR{rr.right - 22, rr.top + 3, rr.right - 4, rr.bottom - 3};
-            FillRoundRect(runR, 6.0f, WithAlpha(accent, 0.28f)); DrawTextStr(L"Run", fmtMicro_, runR, pal.textPrimary); AddHit(runR, HitAction::AiRunRoutine, static_cast<int>(i));
-            DrawTextStr(L"×", fmtCenter_, delR, pal.textMuted); AddHit(delR, HitAction::AiDeleteRoutine, static_cast<int>(i));
-            y += 30.0f;
-        }
-        DrawTextStr(L"Local Diary (\"where did I leave off\")", fmtMicro_, {left.left + 12, y + 4, left.right - 12, y + 20}, accent);
-        y += 22.0f;
-        for (size_t i = 0; i < std::min<size_t>(m.diary.size(), 2) && y + 18.0f <= left.bottom - 4.0f; ++i) {
-            DrawTextStr(m.diary[i].timeStr + L" · " + m.diary[i].prompt, fmtMicro_,
-                        {left.left + 12, y, left.right - 12, y + 18}, pal.textSecondary);
-            y += 18.0f;
-        }
-
-        // Right: Speaking Coach + Fading Guides
-        D2D1_RECT_F right{left.right + 10.0f, subBody.top, subBody.right, subBody.bottom};
-        DrawGlassCard(right, 14.0f, pal);
-        static const wchar_t* kTracks[] = {L"Pitch", L"Interview", L"Story", L"Everyday"};
-        DrawTextStr(L"Speaking Practice (My Growth)", fmtMicro_, {right.left + 12, right.top + 6, right.right - 10, right.top + 22}, accent);
-
-        D2D1_RECT_F trB{right.left + 10, right.top + 28, right.left + 84, right.top + 50};
-        D2D1_RECT_F mnB{right.left + 90, right.top + 28, right.left + 132, right.top + 50};
-        D2D1_RECT_F goB{right.left + 138, right.top + 28, right.right - 10, right.top + 50};
-        FillRoundRect(trB, 7.0f, pal.pillBtnBg); DrawTextStr(kTracks[std::clamp(m.aiState.coach.trackIdx, 0, 3)], fmtMicro_, trB, pal.textPrimary); AddHit(trB, HitAction::AiCycleCoachTrack, 0);
-        FillRoundRect(mnB, 7.0f, pal.pillBtnBg); DrawTextStr(std::to_wstring(m.aiState.coach.durationMin) + L"m", fmtMicro_, mnB, pal.textPrimary); AddHit(mnB, HitAction::AiCycleCoachMins, 0);
-        FillRoundRect(goB, 7.0f, m.aiState.coach.active ? WithAlpha(D2D1::ColorF(0.98f, 0.36f, 0.42f, 1.0f), 0.30f) : WithAlpha(accent, 0.28f));
-        DrawTextStr(m.aiState.coach.active ? L"Stop Practice" : L"Start Practice", fmtMicro_, goB, pal.textPrimary);
-        AddHit(goB, HitAction::AiToggleCoach, 0);
-
-        std::wstring coachTxt = m.aiState.coach.lastStrength.empty()
-            ? L"Speak via Mic · V for 1 strength + 1 next-try tip."
-            : (L"Strength: " + m.aiState.coach.lastStrength + L"\nNext try: " + m.aiState.coach.lastTip);
-        DrawTextStr(coachTxt, fmtMicro_, {right.left + 12, right.top + 56, right.right - 12, right.top + 104}, pal.textSecondary);
-
-        float gy = right.top + 108.0f;
-        DrawTextStr(L"Fading Walkthrough Guides", fmtMicro_, {right.left + 12, gy, right.right - 12, gy + 16}, accent);
-        gy += 18.0f;
-        for (size_t i = 0; i < std::min<size_t>(m.guides.size(), 2) && gy + 20.0f <= right.bottom - 4.0f; ++i) {
-            const auto& g = m.guides[i];
-            const wchar_t* st = (g.completions == 0) ? L"Lasso" : ((g.completions == 1) ? L"Hint" : L"Faded");
-            DrawTextStr(g.title + L" [" + st + L"]", fmtMicro_, {right.left + 12, gy, right.right - 34, gy + 18}, pal.textPrimary);
-            D2D1_RECT_F del{right.right - 26, gy, right.right - 8, gy + 18};
-            DrawTextStr(L"×", fmtCenter_, del, pal.textMuted); AddHit(del, HitAction::AiRemoveGuide, static_cast<int>(i));
-            gy += 20.0f;
-        }
-        return;
-    }
-
-    // --- SUBTAB 4: SETUP, BYO ENCRYPTED KEYS, STEALTH, THEME.JSON & PLUGINS ---
-    D2D1_RECT_F card{subBody.left, subBody.top, subBody.right, subBody.bottom};
-    DrawGlassCard(card, 14.0f, pal);
-    DrawTextStr(L"Provider, Encrypted BYO Key (DPAPI), Stealth & Themes/Plugins", fmtMicro_,
-                {card.left + 14, card.top + 8, card.right - 14, card.top + 24}, accent);
-
-    D2D1_RECT_F pB{card.left + 14, card.top + 28, card.left + 198, card.top + 54};
-    D2D1_RECT_F kB{card.left + 206, card.top + 28, card.left + 356, card.top + 54};
-    D2D1_RECT_F hB{card.left + 364, card.top + 28, card.left + 448, card.top + 54};
-    D2D1_RECT_F vB{card.left + 456, card.top + 28, card.right - 14, card.top + 54};
-
-    FillRoundRect(pB, 9.0f, pal.pillBtnBg);
-    DrawTextStr(std::wstring(kPrv[pIdx]) + L" (" + m.aiState.modelName + L")", fmtMicro_, pB, pal.textPrimary);
-    AddHit(pB, HitAction::AiCycleProvider, 0);
-
-    FillRoundRect(kB, 9.0f, WithAlpha(accent, 0.28f));
-    DrawTextStr(m.aiState.hasKey ? L"Update Key (Paste)" : L"Paste Key from Clipboard", fmtMicro_, kB, pal.textPrimary);
-    AddHit(kB, HitAction::AiPasteKey, 0);
-
-    FillRoundRect(hB, 9.0f, m.aiState.handsEnabled ? WithAlpha(D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f), 0.30f) : pal.pillBtnBg);
-    DrawTextStr(m.aiState.handsEnabled ? L"Hands: ON" : L"Hands: OFF", fmtMicro_, hB, pal.textPrimary);
-    AddHit(hB, HitAction::AiToggleHands, 0);
-
-    FillRoundRect(vB, 9.0f, m.aiState.voiceReply ? WithAlpha(accent, 0.24f) : pal.pillBtnBg);
-    DrawTextStr(m.aiState.voiceReply ? L"Voice: ON" : L"Voice: OFF", fmtMicro_, vB, pal.textPrimary);
-    AddHit(vB, HitAction::AiToggleVoiceReply, 0);
-
-    // Row 2: Whisper, Stealth, Click-Through, Opacity, theme.json
-    D2D1_RECT_F wB{card.left + 14, card.top + 60, card.left + 178, card.top + 84};
-    FillRoundRect(wB, 8.0f, m.whisperAvailable ? WithAlpha(D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f), 0.24f) : WithAlpha(accent, 0.22f));
-    DrawTextStr(m.whisperDownloading ? L"Whisper: Downloading..." : (m.whisperAvailable ? L"Whisper Offline: Ready" : L"Install Offline Whisper"),
-                fmtMicro_, wB, pal.textPrimary);
-    AddHit(wB, HitAction::AiInstallWhisper, 0);
-
-    D2D1_RECT_F stB{card.left + 184, card.top + 60, card.left + 266, card.top + 84};
-    D2D1_RECT_F ctB{card.left + 272, card.top + 60, card.left + 356, card.top + 84};
-    D2D1_RECT_F opB{card.left + 362, card.top + 60, card.left + 448, card.top + 84};
-    D2D1_RECT_F thB{card.left + 454, card.top + 60, card.right - 14, card.top + 84};
-
-    FillRoundRect(stB, 8.0f, m.settings.stealthMode ? WithAlpha(D2D1::ColorF(0.28f, 0.90f, 0.58f, 1.0f), 0.30f) : pal.pillBtnBg);
-    DrawTextStr(m.settings.stealthMode ? L"Stealth: ON" : L"Stealth: OFF", fmtMicro_, stB, pal.textPrimary);
-    AddHit(stB, HitAction::SettingStealth, 0);
-
-    FillRoundRect(ctB, 8.0f, m.settings.clickThrough ? WithAlpha(accent, 0.30f) : pal.pillBtnBg);
-    DrawTextStr(m.settings.clickThrough ? L"ClkThru: ON" : L"ClkThru: OFF", fmtMicro_, ctB, pal.textPrimary);
-    AddHit(ctB, HitAction::SettingClickThrough, 0);
-
-    wchar_t opaLbl[24];
-    swprintf_s(opaLbl, L"Alpha: %d%%", static_cast<int>(std::lround(m.settings.stealthOpacity * 100.0f)));
-    FillRoundRect(opB, 8.0f, pal.pillBtnBg);
-    DrawTextStr(opaLbl, fmtMicro_, opB, pal.textSecondary);
-    AddHit(opB, HitAction::SettingStealthOpacity, 0);
-
-    FillRoundRect(thB, 8.0f, m.userThemeEnabled ? WithAlpha(accent, 0.28f) : pal.pillBtnBg);
-    DrawTextStr(L"theme.json", fmtMicro_, thB, pal.textPrimary);
-    AddHit(thB, HitAction::OpenUserTheme, 0);
-
-    float infoTop = card.top + 90.0f;
-    if (!m.userPlugins.empty()) {
-        float px = card.left + 14.0f;
-        for (size_t pi = 0; pi < std::min<size_t>(m.userPlugins.size(), 4); ++pi) {
-            float pw = 122.0f;
-            D2D1_RECT_F pr{px, infoTop, px + pw, infoTop + 22.0f};
-            if (pr.right > card.right - 14.0f) break;
-            FillRoundRect(pr, 7.0f, WithAlpha(accent, 0.20f));
-            DrawTextStr(L"Plugin: " + m.userPlugins[pi].title, fmtMicro_, pr, pal.textPrimary);
-            AddHit(pr, HitAction::RunUserPlugin, static_cast<int>(pi));
-            px += pw + 6.0f;
-        }
-        infoTop += 26.0f;
-    }
-
-    DrawTextStr(
-        L"Hotkeys: Ctrl+Alt Hold (Voice) · Ctrl+Win/Alt+X (Dictate) · Alt+` (Expand) · Alt+Q (Lasso)\n"
-        L"Copilot: Alt+Shift+S (Stealth Hide) · Alt+Shift+C (Click-Through) · Alt+Shift+A (Screen) · Alt+Shift+O (OCR)",
-        fmtMicro_, {card.left + 14, infoTop, card.right - 14, card.bottom - 6}, pal.textSecondary);
-}

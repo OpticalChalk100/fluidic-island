@@ -263,10 +263,6 @@ void WorkspaceStore::Load() {
         else if (line.rfind("deskicons=", 0) == 0) settings_.showDesktopIcons = (line.substr(10) == "1");
         else if (line.rfind("ctxmenu=", 0) == 0) settings_.contextMenuAddToShelf = (line.substr(8) == "1");
         else if (line.rfind("screenshot2shelf=", 0) == 0) settings_.screenshotAddToShelf = (line.substr(15) == "1");
-        else if (line.rfind("stealth=", 0) == 0) settings_.stealthMode = (line.substr(8) == "1");
-        else if (line.rfind("clickthru=", 0) == 0) settings_.clickThrough = (line.substr(10) == "1");
-        else if (line.rfind("stealthopa=", 0) == 0) settings_.stealthOpacity = std::clamp(static_cast<float>(atof(line.c_str() + 11)), 0.30f, 1.0f);
-        else if (line.rfind("copilotprof=", 0) == 0) settings_.copilotProfile = std::clamp(atoi(line.c_str() + 12), 0, 5);
     }
 }
 
@@ -349,10 +345,6 @@ void WorkspaceStore::Save() {
     out << "deskicons=" << (settings_.showDesktopIcons ? "1" : "0") << "\n";
     out << "ctxmenu=" << (settings_.contextMenuAddToShelf ? "1" : "0") << "\n";
     out << "screenshot2shelf=" << (settings_.screenshotAddToShelf ? "1" : "0") << "\n";
-    out << "stealth=" << (settings_.stealthMode ? "1" : "0") << "\n";
-    out << "clickthru=" << (settings_.clickThrough ? "1" : "0") << "\n";
-    out << "stealthopa=" << settings_.stealthOpacity << "\n";
-    out << "copilotprof=" << settings_.copilotProfile << "\n";
 }
 
 void WorkspaceStore::OnClipboardChanged(HWND hwnd) {
