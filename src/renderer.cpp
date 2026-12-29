@@ -593,7 +593,7 @@ ThemePalette IslandRenderer::GetPalette(int themeIdx) const {
 ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
     ThemePalette pal = GetPalette(m.settings.themeIndex);
 
-    // FluidicWall theme takes highest priority â€” always match FluidicWall's taskbar theme & keep vibrant glass glow
+    // FluidicWall theme takes highest priority — always match FluidicWall's taskbar theme & keep vibrant glass glow
     if (m.hasFluidicWallTheme && m.pulseWallStyle >= 0 && m.pulseWallStyle <= 12) {
         auto boostVibrant = [](D2D1_COLOR_F c) {
             float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
@@ -702,9 +702,9 @@ ThemePalette IslandRenderer::ResolvePalette(const RenderModel& m) const {
     }
 
     // Use the three-layer blended accent colors computed in app.cpp Tick():
-    // adaptiveAccent/adaptiveSecondary already include wallpaper â†’ song â†’ screen blending
+    // adaptiveAccent/adaptiveSecondary already include wallpaper → song → screen blending
     if (m.settings.wallpaperSync && m.hasWallpaperAccent) {
-        // Three-layer blended colors (wallpaper â†’ song â†’ screen)
+        // Three-layer blended colors (wallpaper → song → screen)
         // Top = adaptiveAccent (song primary), Bottom = adaptiveSecondary (song secondary)
         // This creates a real gradient between song cover colors.
         D2D1_COLOR_F ac = m.adaptiveAccent;
@@ -1875,7 +1875,7 @@ void IslandRenderer::DrawStrip(const RenderModel& m, const D2D1_RECT_F& pill) {
     int h12 = st.wHour % 12;
     if (h12 == 0) h12 = 12;
     wchar_t buf[96];
-    swprintf_s(buf, L"%d:%02d %s  |  CPU %.0f%%  |  RAM %.0f%%  |  â†“%s",
+    swprintf_s(buf, L"%d:%02d %s  |  CPU %.0f%%  |  RAM %.0f%%  |  ↓%s",
                h12, st.wMinute, (st.wHour >= 12) ? L"PM" : L"AM",
                m.stats.cpuPercent, m.stats.ramPercent, FmtNet(m.stats.netDownKBps).c_str());
     DrawTextStr(buf, fmtMicro_, pill, pal.textSecondary);
@@ -1959,7 +1959,7 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
         DrawTextStr(msg, fmtSmall_, bodyR, WithAlpha(pal.textPrimary, na));
         AddHit(bodyR, HitAction::NotifActivate, 0);
         D2D1_RECT_F xR{pill.right - 26, pill.top + 4, pill.right - 8, pill.bottom - 4};
-        DrawTextStr(L"Ã—", fmtCenterBold_, xR, WithAlpha(pal.textMuted, na));
+        DrawTextStr(L"×", fmtCenterBold_, xR, WithAlpha(pal.textMuted, na));
         AddHit(xR, HitAction::NotifDismiss, 0);
         return;
     }
@@ -2054,7 +2054,7 @@ void IslandRenderer::DrawCollapsed(const RenderModel& m, const D2D1_RECT_F& pill
 
             wchar_t sysBuf[48];
             if (m.weather.ready) {
-                swprintf_s(sysBuf, L"%.0fÂ° Â· CPU %.0f%%", m.weather.tempC, m.stats.cpuPercent);
+                swprintf_s(sysBuf, L"%.0f° · CPU %.0f%%", m.weather.tempC, m.stats.cpuPercent);
             } else {
                 swprintf_s(sysBuf, L"CPU %.0f%%", m.stats.cpuPercent);
             }
@@ -2233,11 +2233,11 @@ void IslandRenderer::DrawNowTab(const RenderModel& m, const D2D1_RECT_F& body) {
     if (m.weather.ready) {
         wchar_t wStr[96];
         if (m.weather.aqi >= 0) {
-            swprintf_s(wStr, L"%.0fÂ°C %s  Â·  AQI %d%s%s", m.weather.tempC, m.weather.condition.c_str(),
-                       m.weather.aqi, m.weather.city.empty() ? L"" : L" Â· ", m.weather.city.c_str());
+            swprintf_s(wStr, L"%.0f°C %s  ·  AQI %d%s%s", m.weather.tempC, m.weather.condition.c_str(),
+                       m.weather.aqi, m.weather.city.empty() ? L"" : L" · ", m.weather.city.c_str());
         } else {
-            swprintf_s(wStr, L"%.0fÂ°C %s%s%s", m.weather.tempC, m.weather.condition.c_str(),
-                       m.weather.city.empty() ? L"" : L" Â· ", m.weather.city.c_str());
+            swprintf_s(wStr, L"%.0f°C %s%s%s", m.weather.tempC, m.weather.condition.c_str(),
+                       m.weather.city.empty() ? L"" : L" · ", m.weather.city.c_str());
         }
         D2D1_COLOR_F wCol = (m.weather.aqi > 100) ? D2D1::ColorF(0.98f, 0.50f, 0.35f, 1.0f)
                           : (m.weather.aqi >= 0 && m.weather.aqi <= 50 ? D2D1::ColorF(0.32f, 0.90f, 0.62f, 1.0f) : pal.textPrimary);
@@ -2308,7 +2308,7 @@ void IslandRenderer::DrawNowTab(const RenderModel& m, const D2D1_RECT_F& body) {
     wchar_t cVal[32], rVal[32], nVal[32], bVal[32];
     swprintf_s(cVal, L"%.0f%% CPU", m.stats.cpuPercent);
     swprintf_s(rVal, L"%.1f / %.0f GB", m.stats.ramUsedGb, m.stats.ramTotalGb);
-    swprintf_s(nVal, L"â†“ %s", FmtNet(m.stats.netDownKBps).c_str());
+    swprintf_s(nVal, L"↓ %s", FmtNet(m.stats.netDownKBps).c_str());
     if (!m.stats.btBatteries.empty())
         swprintf_s(bVal, L"BT %d%%", m.stats.btBatteries[0].percent);
     else if (m.stats.batteryPercent >= 0)
@@ -2602,7 +2602,7 @@ void IslandRenderer::DrawSystemTab(const RenderModel& m, const D2D1_RECT_F& body
     D2D1_RECT_F netCard{cpuCard.right + 12, area.top, area.right, area.top + 82};
     DrawGlassCard(netCard, 14.0f, pal);
     wchar_t netLbl[64];
-    swprintf_s(netLbl, L"â†“ %s   â†‘ %s", FmtNet(m.stats.netDownKBps).c_str(), FmtNet(m.stats.netUpKBps).c_str());
+    swprintf_s(netLbl, L"↓ %s   ↑ %s", FmtNet(m.stats.netDownKBps).c_str(), FmtNet(m.stats.netUpKBps).c_str());
     DrawTextStr(netLbl, fmtSmall_, {netCard.left + 12, netCard.top + 4, netCard.right - 12, netCard.top + 22}, pal.textPrimary);
     DrawSparkline({netCard.left + 10, netCard.top + 24, netCard.right - 10, netCard.bottom - 6},
                   m.stats.netHistory, D2D1::ColorF(0.24f, 0.86f, 0.62f, 1.0f), pal);
@@ -2635,7 +2635,7 @@ void IslandRenderer::DrawSystemTab(const RenderModel& m, const D2D1_RECT_F& body
     } else {
         for (size_t i = 0; i < std::min<size_t>(m.stats.btBatteries.size(), 2); i++) {
             wchar_t btxt[128];
-            swprintf_s(btxt, L"BT: %s â€” %d%%", m.stats.btBatteries[i].name.c_str(), m.stats.btBatteries[i].percent);
+            swprintf_s(btxt, L"BT: %s — %d%%", m.stats.btBatteries[i].name.c_str(), m.stats.btBatteries[i].percent);
             DrawTextStr(btxt, fmtSmall_, {btCard.left + 14, btCard.top + 32.0f + i * 22.0f, btCard.right - 12, btCard.top + 54.0f + i * 22.0f},
                         D2D1::ColorF(0.24f, 0.86f, 0.62f, 1.0f));
         }
@@ -2705,7 +2705,7 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
     if (visibleIdx.empty()) {
         DrawTextStr(m.shelf.empty()
                         ? (m.phoneShareActive ? L"Scan QR on phone Wi-Fi to send files or text"
-                                              : L"Shelf is empty â€” drop files or screenshots here")
+                                              : L"Shelf is empty — drop files or screenshots here")
                         : (m.settings.shelfFilterType == 1 ? L"No images in Shelf" : L"No files in Shelf"),
                     fmtCenter_, listArea, pal.textMuted);
         return;
@@ -2737,7 +2737,7 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
             bool isPng = (m.shelf[i].name.size() >= 4 && _wcsicmp(m.shelf[i].name.c_str() + m.shelf[i].name.size() - 4, L".png") == 0);
             D2D1_RECT_F convR{row.right - 174, row.top + 4, row.right - 129, row.bottom - 4};
             FillRoundRect(convR, 7.0f, pal.pillBtnBg);
-            DrawTextStr(isPng ? L"â†’JPG" : L"â†’PNG", fmtMicro_, convR, pal.textSecondary);
+            DrawTextStr(isPng ? L"→JPG" : L"→PNG", fmtMicro_, convR, pal.textSecondary);
             AddHit(convR, HitAction::ShelfConvert, static_cast<int>(i));
         }
 
@@ -2753,7 +2753,7 @@ void IslandRenderer::DrawShelfTab(const RenderModel& m, const D2D1_RECT_F& body)
         AddHit(copyR, HitAction::ShelfCopyPath, static_cast<int>(i));
 
         FillRoundRect(delR, 7.0f, pal.pillBtnBg);
-        DrawTextStr(L"Ã—", fmtCenterBold_, delR, pal.textMuted);
+        DrawTextStr(L"×", fmtCenterBold_, delR, pal.textMuted);
         AddHit(delR, HitAction::ShelfRemove, static_cast<int>(i));
     }
 }
@@ -2896,14 +2896,14 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
         D2D1_RECT_F chk{left.left + 10, y + 4, left.left + 28, y + 22};
         FillRoundRect(chk, 5.5f, m.todos[i].done ? accent : pal.pillBtnBg);
         StrokeRoundRect(chk, 5.5f, m.todos[i].done ? accent : pal.cardBorder, 0.9f);
-        if (m.todos[i].done) DrawTextStr(L"âœ“", fmtCenterBold_, chk, pal.isLight ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0, 0, 0, 1));
+        if (m.todos[i].done) DrawTextStr(L"✓", fmtCenterBold_, chk, pal.isLight ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0, 0, 0, 1));
         AddHit(chk, HitAction::ToggleTodo, static_cast<int>(i));
 
         DrawTextStr(m.todos[i].text, fmtSmall_, {left.left + 34, y, left.right - 30, y + 26},
                     m.todos[i].done ? pal.textMuted : pal.textPrimary);
 
         D2D1_RECT_F del{left.right - 26, y + 3, left.right - 8, y + 23};
-        DrawTextStr(L"Ã—", fmtCenter_, del, pal.textMuted);
+        DrawTextStr(L"×", fmtCenter_, del, pal.textMuted);
         AddHit(del, HitAction::DeleteTodo, static_cast<int>(i));
     }
 
@@ -2923,7 +2923,7 @@ void IslandRenderer::DrawNotesTab(const RenderModel& m, const D2D1_RECT_F& body)
                 (m.editMode == 2) ? pal.textPrimary : pal.textSecondary);
     AddHit(noteBox, HitAction::EditNoteStart, 0);
 
-    // Bottom Settings strip with hover hint â€” 2 compact rows fitting all controls
+    // Bottom Settings strip with hover hint — 2 compact rows fitting all controls
     const wchar_t* hoverHint = nullptr;
     float gap = 3.0f;
     float btnW = 54.0f;
